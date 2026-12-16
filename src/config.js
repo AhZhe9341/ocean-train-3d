@@ -20,6 +20,7 @@ export const CONFIG = {
       bloomScale: 0.35,
       shadowSize: 2048,
       cloudSteps: 12,
+      waterSegments: 128,
       fxaa: true,
     },
     {
@@ -32,6 +33,7 @@ export const CONFIG = {
       bloomScale: 0.28,
       shadowSize: 1024,
       cloudSteps: 9,
+      waterSegments: 96,
       fxaa: true,
     },
     {
@@ -44,11 +46,11 @@ export const CONFIG = {
       bloomScale: 0.22,
       shadowSize: 1024,
       cloudSteps: 7,
+      waterSegments: 80,
       fxaa: false,
     },
   ],
   rendering: {
-    waterSegments: 128,
     envCubeSize: 128,
     envUpdateThreshold: 0.036,
     autoTimeRate: 0.0058,

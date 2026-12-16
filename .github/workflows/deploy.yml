@@ -36,6 +36,9 @@ jobs:
             npm install
           fi
 
+      - name: Run static quality gate
+        run: npm run check
+
       - name: Build production bundle
         run: npm run build
 

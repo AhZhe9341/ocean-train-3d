@@ -66,6 +66,9 @@ export class OceanTrainApp {
     this.lastPhaseIndex = -1;
     this._lastHintText = null;
     this._lastStatusText = '';
+    this._rafId = 0;
+    this._isPageHidden = false;
+    this._lockHintUntil = 0;
     this.fpsFrames = 0;
     this.lastFpsUpdate = performance.now();
     this._lastFrameTime = performance.now();
@@ -116,7 +119,7 @@ export class OceanTrainApp {
     });
     this.refractionRT.depthTexture.format = THREE.DepthFormat;
 
-    // 3. 256x256 Environment Cubemap & PMREM for interior IBL + water edge fallback
+    // 3. 128x128 Environment Cubemap & PMREM for interior IBL + water edge fallback
     this.envCubeRT = new THREE.WebGLCubeRenderTarget(CONFIG.rendering.envCubeSize, {
       type: this.hdrType,
       generateMipmaps: true,
@@ -205,12 +208,8 @@ export class OceanTrainApp {
       vertexShader: WATER_VERT,
       fragmentShader: WATER_FRAG,
     });
-    const segs = CONFIG.rendering.waterSegments;
-    const waterGeo = new THREE.PlaneGeometry(600, 600, segs, segs);
-    const wp = waterGeo.attributes.position;
-    const warp = (v) => { const t = v / 300; return 48 * t + 252 * t * t * t; };
-    for (let i = 0; i < wp.count; i++) wp.setXY(i, warp(wp.getX(i)), warp(wp.getY(i)));
-    this.waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
+    this._waterSegments = this.quality.waterSegments;
+    this.waterMesh = new THREE.Mesh(this.buildWaterGeometry(this._waterSegments), this.waterMat);
     this.waterMesh.rotation.x = -Math.PI / 2;
     this.waterMesh.position.y = 0.0;
     this.scene.add(this.waterMesh);
@@ -265,6 +264,14 @@ export class OceanTrainApp {
     this.setupUI();
     this.bindEvents();
     this.animate();
+  }
+
+  buildWaterGeometry(segs) {
+    const waterGeo = new THREE.PlaneGeometry(600, 600, segs, segs);
+    const wp = waterGeo.attributes.position;
+    const warp = (v) => { const t = v / 300; return 48 * t + 252 * t * t * t; };
+    for (let i = 0; i < wp.count; i++) wp.setXY(i, warp(wp.getX(i)), warp(wp.getY(i)));
+    return waterGeo;
   }
 
   captureEnvironmentCubemap() {
@@ -326,6 +333,13 @@ export class OceanTrainApp {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.dprCap));
     this.skyMat.uniforms.uCloudSteps.value = this.quality.cloudSteps;
     this.carriage.dustMat.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
+
+    if (this.quality.waterSegments !== this._waterSegments) {
+      this._waterSegments = this.quality.waterSegments;
+      const oldGeo = this.waterMesh.geometry;
+      this.waterMesh.geometry = this.buildWaterGeometry(this._waterSegments);
+      oldGeo.dispose();
+    }
 
     this.sunLight.shadow.mapSize.set(this.quality.shadowSize, this.quality.shadowSize);
     if (this.sunLight.shadow.map) {
@@ -533,8 +547,29 @@ export class OceanTrainApp {
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.audioEngine.suspend();
-      else this.audioEngine.resume();
+      this._isPageHidden = document.hidden;
+      if (document.hidden) {
+        this.audioEngine.suspend();
+        if (this._rafId) {
+          cancelAnimationFrame(this._rafId);
+          this._rafId = 0;
+        }
+      } else {
+        this.audioEngine.resume();
+        this.clock.getDelta();
+        this._lastFrameTime = performance.now();
+        this.fpsFrames = 0;
+        this.lastFpsUpdate = this._lastFrameTime;
+        if (!this._rafId) this._rafId = requestAnimationFrame(this.animate);
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement === this.renderer.domElement) {
+        this._lockHintUntil = performance.now() + 3400;
+      } else {
+        this._lockHintUntil = 0;
+      }
     });
 
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -619,7 +654,11 @@ export class OceanTrainApp {
   }
 
   animate = () => {
-    requestAnimationFrame(this.animate);
+    if (this._isPageHidden) {
+      this._rafId = 0;
+      return;
+    }
+    this._rafId = requestAnimationFrame(this.animate);
     if (this.contextLost) return;
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -682,6 +721,8 @@ export class OceanTrainApp {
       hintText = '按 [E] 倚靠露天观景护栏';
     } else if (!state.isOnDeck && state.windowProximity > 0.42) {
       hintText = '按 [E] 倚窗看海 · 按 [C] 落座';
+    } else if (this._lockHintUntil > performance.now()) {
+      hintText = '视角已锁定 · 按 [ESC] 释放鼠标操作底部控制栏';
     }
     if (hintText !== this._lastHintText) {
       this._lastHintText = hintText;

@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
-import { BOKEH_DOF_FRAG, FILM_POST_FRAG } from '../shaders/post.js';
+import { BOKEH_DOF_FRAG, TONEMAP_FILM_FRAG } from '../shaders/post.js';
 
 export function detectSafeHDRType(renderer) {
   const gl = renderer.getContext();
@@ -68,11 +67,12 @@ export class CinematicPipeline {
     this.windowGlassMat.uniforms.uSceneTex.value = this.backdropRT.texture;
     this.windowGlassMat.uniforms.uResolution.value.set(rtW, rtH);
 
-    // Fullscreen copy pass (1 draw call to snapshot hdrRT -> backdropRT before glass overlay)
+    // Fullscreen copy pass (1 draw call to snapshot scene -> backdropRT before glass overlay)
     this.copyScene = new THREE.Scene();
     this.copyCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.copyMat = new THREE.MeshBasicMaterial({ map: this.hdrRT.texture, depthTest: false, depthWrite: false });
-    this.copyScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.copyMat));
+    this.copyGeo = new THREE.PlaneGeometry(2, 2);
+    this.copyScene.add(new THREE.Mesh(this.copyGeo, this.copyMat));
 
     this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(rtW, rtH, { type: this.hdrType }));
     this.composer.setPixelRatio(1);
@@ -108,26 +108,33 @@ export class CinematicPipeline {
 
     const drawBokeh = this.bokehPass.render.bind(this.bokehPass);
     this.bokehPass.render = (r, writeBuffer, readBuffer) => {
-      // 1a. Render opaque scene + water + sky + landmarks into hdrRT
-      r.setRenderTarget(this.hdrRT);
+      // Bypass fullscreen Bokeh copy whenever DoF aperture is inactive (standing/walking/sitting)
+      const dofActive = this.currentAperture >= 0.00001;
+      const sceneTarget = dofActive ? this.hdrRT : writeBuffer;
+
+      // 1a. Render opaque scene + water + sky + landmarks directly into active HDR target
+      r.setRenderTarget(sceneTarget);
       r.clear();
       r.render(this.scene, this.camera);
 
       if (!this.skipGlassPass) {
         // 1b. Snapshot HDR backdrop into backdropRT (1 quad draw call, zero double-scene render!)
+        this.copyMat.map = sceneTarget.texture;
         r.setRenderTarget(this.backdropRT);
         r.render(this.copyScene, this.copyCamera);
 
-        // 1c. Render refractive micro-droplet window glass + god rays + dust motes into hdrRT using existing depth buffer
-        r.setRenderTarget(this.hdrRT);
+        // 1c. Render refractive micro-droplet window glass + god rays + dust motes using existing depth buffer
+        r.setRenderTarget(sceneTarget);
         const prevAutoClear = r.autoClear;
         r.autoClear = false;
         r.render(this.glassScene, this.camera);
         r.autoClear = prevAutoClear;
       }
 
-      // 1d. Run Golden-Angle Bokeh DoF into EffectComposer buffer
-      drawBokeh(r, writeBuffer, readBuffer);
+      // 1d. Run Golden-Angle Bokeh DoF only when leaning out [E]; otherwise writeBuffer is ready for bloomPass
+      if (dofActive) {
+        drawBokeh(r, writeBuffer, readBuffer);
+      }
     };
     this.composer.addPass(this.bokehPass);
 
@@ -146,12 +153,12 @@ export class CinematicPipeline {
     };
     this.composer.addPass(this.bloomPass);
 
-    this.composer.addPass(new OutputPass());
-
+    // Single merged ToneMap (ACESFilmic + sRGB) + Film Grain + CA + Vignette pass (replaces OutputPass + filmPass)
     this.filmPass = new ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
         uTime: { value: 0 },
+        uExposure: { value: renderer.toneMappingExposure },
         uGrainIntensity: { value: 0.020 },
         uVignette: { value: 0.26 },
       },
@@ -159,7 +166,7 @@ export class CinematicPipeline {
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
       `,
-      fragmentShader: FILM_POST_FRAG,
+      fragmentShader: TONEMAP_FILM_FRAG,
     });
     this.composer.addPass(this.filmPass);
 
@@ -223,6 +230,12 @@ export class CinematicPipeline {
   dispose() {
     this.hdrRT.dispose();
     this.backdropRT.dispose();
+    this.copyGeo.dispose();
+    this.copyMat.dispose();
+    this.bokehPass.dispose();
+    this.bloomPass.dispose();
+    this.filmPass.dispose();
+    this.fxaaPass.dispose();
     this.composer.dispose();
   }
 }
