@@ -13,6 +13,10 @@ export class SpatialAudioEngine {
     this.railPanner = null;
     this.rainPanner = null;
     this.deckWindGain = null;
+    this.landmarkFilter = null;
+    this.lighthousePanner = null;
+    this.stationPanner = null;
+    this.creakPanner = null;
     this.noiseBuffer = null;
 
     this.isMuted = false;
@@ -21,6 +25,9 @@ export class SpatialAudioEngine {
     this.railSegmentLength = 25.0;
     this.clackImpulse = 0;
     this.nextRainDropTime = 0;
+    this.nextFoghornTime = 0;
+    this.nextChimeTime = 0;
+    this.nextCreakTime = 0;
 
     this.tmpForward = new THREE.Vector3();
     this.tmpUp = new THREE.Vector3();
@@ -45,9 +52,14 @@ export class SpatialAudioEngine {
     this.setupUndercarriageRumble();
     this.setupRailPanner();
     this.setupWindowAndDeckWind();
+    this.setupLandmarkAndCarriagePanners();
 
     this.isStarted = true;
-    this.nextRainDropTime = this.ctx.currentTime + 0.35;
+    const t0 = this.ctx.currentTime;
+    this.nextRainDropTime = t0 + 0.35;
+    this.nextFoghornTime = t0 + 3.0;
+    this.nextChimeTime = t0 + 1.5;
+    this.nextCreakTime = t0 + 5.5;
   }
 
   suspend() {
@@ -93,7 +105,7 @@ export class SpatialAudioEngine {
     src.start(now, Math.random() * 4.0, 0.09);
   }
 
-  update(camera, elapsed, dt, trainSpeed, speedNorm, windowProximity, deckFactor) {
+  update(camera, elapsed, dt, trainSpeed, speedNorm, windowProximity, deckFactor, landmarkPos = null) {
     this.distanceAccum += trainSpeed * dt;
     this.clackImpulse = Math.max(0, this.clackImpulse - dt * 5.2);
 
@@ -128,6 +140,10 @@ export class SpatialAudioEngine {
     const openCutoff = THREE.MathUtils.lerp(420, 2600, Math.max(windowProximity * 0.65, deckFactor));
     this.oceanWindowFilter.frequency.setTargetAtTime(openCutoff, now, 0.18);
 
+    // Exterior landmark audio opens up when leaning out the window or stepping onto the rear balcony
+    const landmarkCutoff = THREE.MathUtils.lerp(950, 5200, Math.max(windowProximity * 0.6, deckFactor));
+    this.landmarkFilter.frequency.setTargetAtTime(landmarkCutoff, now, 0.20);
+
     // Undercarriage rumble smoothly fades to silence when stopped at sea
     this.rumbleGain.gain.setTargetAtTime(0.015 + 0.38 * speedNorm, now, 0.25);
 
@@ -137,6 +153,37 @@ export class SpatialAudioEngine {
     if (!this.isMuted && deckFactor < 0.5 && now >= this.nextRainDropTime) {
       this.triggerGlassDroplet(now, windowProximity);
       this.nextRainDropTime = now + 0.14 + Math.random() * 0.32;
+    }
+
+    // Spatial landmark sounds (lighthouse distant foghorn & sea station wind chimes)
+    if (landmarkPos) {
+      this.setPannerPos(this.lighthousePanner, landmarkPos.lighthouseX, 18.0, landmarkPos.lighthouseZ, now);
+      this.setPannerPos(this.stationPanner, landmarkPos.stationX, 3.8, landmarkPos.stationZ, now);
+
+      if (!this.isMuted) {
+        const lhDistZ = Math.abs(landmarkPos.lighthouseZ - camZ);
+        if (lhDistZ < 190.0 && now >= this.nextFoghornTime) {
+          this.triggerLighthouseFoghorn(now);
+          this.nextFoghornTime = now + 11.5 + Math.random() * 4.5;
+        }
+
+        const stDistZ = Math.abs(landmarkPos.stationZ - camZ);
+        if (stDistZ < 95.0 && now >= this.nextChimeTime) {
+          this.triggerStationWindChimes(now);
+          this.nextChimeTime = now + 3.2 + Math.random() * 2.8;
+        }
+      }
+    }
+
+    // Subtle vintage mahogany carriage creak on lateral sway peaks when inside the cabin
+    if (!this.isMuted && deckFactor < 0.4 && speedNorm > 0.15 && now >= this.nextCreakTime) {
+      const swayPeak = Math.abs(Math.sin(elapsed * 1.35));
+      if (swayPeak > 0.92) {
+        const sideX = Math.sin(elapsed * 1.35) >= 0 ? 1.15 : -1.15;
+        this.setPannerPos(this.creakPanner, sideX, 2.35, camZ + (Math.random() - 0.5) * 2.4, now);
+        this.triggerTimberCreak(now, speedNorm);
+        this.nextCreakTime = now + 6.5 + Math.random() * 6.5;
+      }
     }
 
     return this.clackImpulse;
@@ -320,6 +367,159 @@ export class SpatialAudioEngine {
     gain.connect(this.rainPanner);
     osc.start(startTime);
     osc.stop(startTime + 0.035);
+  }
+
+  setupLandmarkAndCarriagePanners() {
+    const ctx = this.ctx;
+    this.landmarkFilter = ctx.createBiquadFilter();
+    this.landmarkFilter.type = 'lowpass';
+    this.landmarkFilter.frequency.value = 1200;
+    this.landmarkFilter.connect(this.masterGain);
+
+    this.lighthousePanner = this.createPanner(ctx, 28.0, 260.0);
+    this.lighthousePanner.rolloffFactor = 1.1;
+    this.lighthousePanner.connect(this.landmarkFilter);
+
+    this.stationPanner = this.createPanner(ctx, 14.0, 120.0);
+    this.stationPanner.rolloffFactor = 1.25;
+    this.stationPanner.connect(this.landmarkFilter);
+
+    this.creakPanner = this.createPanner(ctx, 0.9, 8.0);
+    this.creakPanner.connect(this.masterGain);
+  }
+
+  // Deep warm maritime foghorn (detuned D2 + fifth harmonic + ocean air breath)
+  triggerLighthouseFoghorn(startTime) {
+    const ctx = this.ctx;
+    if (!this.lighthousePanner || !this.noiseBuffer) return;
+
+    const hornLp = ctx.createBiquadFilter();
+    hornLp.type = 'lowpass';
+    hornLp.frequency.setValueAtTime(270, startTime);
+    hornLp.Q.value = 1.1;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(0.24, startTime + 0.65);
+    env.gain.setValueAtTime(0.22, startTime + 2.15);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 3.85);
+
+    hornLp.connect(env);
+    env.connect(this.lighthousePanner);
+
+    const freqs = [
+      { f: 73.42, type: 'sawtooth', gain: 0.55 },
+      { f: 73.95, type: 'triangle', gain: 0.45 },
+      { f: 110.0, type: 'sine',     gain: 0.30 },
+    ];
+    for (const h of freqs) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = h.type;
+      osc.frequency.setValueAtTime(h.f * 0.985, startTime);
+      osc.frequency.linearRampToValueAtTime(h.f, startTime + 0.45);
+      osc.frequency.linearRampToValueAtTime(h.f * 0.992, startTime + 3.6);
+      g.gain.value = h.gain;
+      osc.connect(g);
+      g.connect(hornLp);
+      osc.start(startTime);
+      osc.stop(startTime + 3.95);
+    }
+
+    const breath = ctx.createBufferSource();
+    breath.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 185;
+    bp.Q.value = 3.2;
+    const bg = ctx.createGain();
+    bg.gain.value = 0.25;
+    breath.connect(bp);
+    bp.connect(bg);
+    bg.connect(hornLp);
+    breath.start(startTime, Math.random() * 2.0, 3.9);
+  }
+
+  // Delicate Japanese sea-station glass/brass wind chimes (pentatonic cluster)
+  triggerStationWindChimes(startTime) {
+    const ctx = this.ctx;
+    if (!this.stationPanner) return;
+
+    const pentatonic = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
+    const noteCount = 2 + Math.floor(Math.random() * 2);
+    let offset = 0;
+
+    for (let i = 0; i < noteCount; i++) {
+      const t = startTime + offset;
+      const baseFreq = pentatonic[Math.floor(Math.random() * pentatonic.length)];
+      const amp = 0.055 + Math.random() * 0.03;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      const g2 = ctx.createGain();
+
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(baseFreq, t);
+      g1.gain.setValueAtTime(0.0001, t);
+      g1.gain.linearRampToValueAtTime(amp, t + 0.008);
+      g1.gain.exponentialRampToValueAtTime(0.0001, t + 1.45);
+
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(baseFreq * 2.756, t);
+      g2.gain.setValueAtTime(0.0001, t);
+      g2.gain.linearRampToValueAtTime(amp * 0.24, t + 0.004);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+
+      osc1.connect(g1);
+      g1.connect(this.stationPanner);
+      osc2.connect(g2);
+      g2.connect(this.stationPanner);
+
+      osc1.start(t);
+      osc1.stop(t + 1.5);
+      osc2.start(t);
+      osc2.stop(t + 0.46);
+
+      offset += 0.16 + Math.random() * 0.28;
+    }
+  }
+
+  // Soft resonant old-mahogany coach creak on gentle roll peaks
+  triggerTimberCreak(startTime, speedNorm) {
+    const ctx = this.ctx;
+    if (!this.creakPanner || !this.noiseBuffer) return;
+
+    const dur = 0.34 + Math.random() * 0.24;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const bp1 = ctx.createBiquadFilter();
+    bp1.type = 'bandpass';
+    const f1 = 185 + Math.random() * 55;
+    bp1.frequency.setValueAtTime(f1, startTime);
+    bp1.frequency.exponentialRampToValueAtTime(f1 * 0.82, startTime + dur);
+    bp1.Q.value = 9.0;
+
+    const bp2 = ctx.createBiquadFilter();
+    bp2.type = 'bandpass';
+    const f2 = 420 + Math.random() * 90;
+    bp2.frequency.setValueAtTime(f2, startTime);
+    bp2.frequency.exponentialRampToValueAtTime(f2 * 0.86, startTime + dur);
+    bp2.Q.value = 11.0;
+
+    const env = ctx.createGain();
+    const peak = (0.032 + Math.random() * 0.022) * (0.5 + 0.5 * speedNorm);
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(peak, startTime + dur * 0.35);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+    src.connect(bp1);
+    src.connect(bp2);
+    bp1.connect(env);
+    bp2.connect(env);
+    env.connect(this.creakPanner);
+    src.start(startTime, Math.random() * 3.5, dur + 0.05);
   }
 
   createPinkNoiseBuffer(ctx, durationSec) {

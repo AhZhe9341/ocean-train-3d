@@ -50,7 +50,9 @@ export class OceanTrainApp {
     this.lastEnvTimeOfDay = -1.0;
     this._pendingPmremUpdate = false;
     this._shadowNeedsInit = true;
+    this._poleShadowActive = false;
     this._lastShadowLightDir = new THREE.Vector3();
+    this._landmarkAudioPos = { lighthouseX: 74.0, lighthouseZ: -140.0, stationX: -28.0, stationZ: -240.0 };
     this.autoTimeFlow = true;
 
     this.speedIndex = 0;
@@ -196,6 +198,9 @@ export class OceanTrainApp {
         uRefractionMap: { value: this.refractionRT.texture },
         uSceneDepthMap: { value: this.refractionRT.depthTexture },
         uEnvMap: { value: this.envCubeRT.texture },
+        uLighthousePos: { value: new THREE.Vector2(74.0, -140.0) },
+        uStationPos: { value: new THREE.Vector2(-28.0, -240.0) },
+        uPoleOffsetZ: { value: 0.0 },
       },
       vertexShader: WATER_VERT,
       fragmentShader: WATER_FRAG,
@@ -622,9 +627,22 @@ export class OceanTrainApp {
     this.waterMat.uniforms.uSpeedNorm.value = speedNorm;
     this.trackMat.uniforms.uDistance.value = this.distance;
 
+    // Update landmarks first so ocean waterline foam, sunset pole shadows & spatial audio share exact current-frame positions
+    this.landmarks.update(elapsed, this.distance, this.timeOfDay);
+    const lhPos = this.landmarks.lighthouseGroup.position;
+    const stPos = this.landmarks.stationGroup.position;
+    const poleOffsetZ = this.landmarks.poleCorridor.position.z;
+    this.waterMat.uniforms.uLighthousePos.value.set(lhPos.x, lhPos.z);
+    this.waterMat.uniforms.uStationPos.value.set(stPos.x, stPos.z);
+    this.waterMat.uniforms.uPoleOffsetZ.value = poleOffsetZ;
+    this._landmarkAudioPos.lighthouseX = lhPos.x;
+    this._landmarkAudioPos.lighthouseZ = lhPos.z;
+    this._landmarkAudioPos.stationX = stPos.x;
+    this._landmarkAudioPos.stationZ = stPos.z;
+
     const prev = this.fpsController._state;
     const railClackImpulse = this.audioEngine.update(
-      this.camera, elapsed, dt, this.currentSpeed, speedNorm, prev.windowProximity, prev.deckFactor
+      this.camera, elapsed, dt, this.currentSpeed, speedNorm, prev.windowProximity, prev.deckFactor, this._landmarkAudioPos
     );
     const state = this.fpsController.update(elapsed, dt, railClackImpulse, speedNorm);
     const lighting = this.syncTimeOfDayLighting(elapsed);
@@ -633,7 +651,6 @@ export class OceanTrainApp {
       elapsed, dt, this.distance, speedNorm, lighting.activeKeyColor, lighting.elev,
       railClackImpulse, this.timeOfDay, this.fpsController.reducedMotion
     );
-    this.landmarks.update(elapsed, this.distance, this.timeOfDay);
     this.pipeline.setFocusByGaze(state.isWindowGaze, state.pitch, this.camera.position.y);
     this.skyMesh.position.copy(this.camera.position);
 
@@ -698,7 +715,21 @@ export class OceanTrainApp {
     this.waterMesh.visible = true;
     this.skyMesh.visible = true;
 
-    if (this._shadowNeedsInit || this._waterLightDir.distanceToSquared(this._lastShadowLightDir) > 1e-5) {
+    // Dynamic sunset utility pole shadows sweeping through right panoramic windows (disabled at night / outside shadow window)
+    const poleSpacing = CONFIG.landmarks.poleSpacing;
+    const nearestPoleZ = poleOffsetZ > poleSpacing * 0.5 ? poleOffsetZ - poleSpacing : poleOffsetZ;
+    const poleShadowInZone = this.timeOfDay < 0.50 && nearestPoleZ >= -13.5 && nearestPoleZ <= 7.5;
+    let needsShadowUpdate = this._shadowNeedsInit || this._waterLightDir.distanceToSquared(this._lastShadowLightDir) > 1e-5;
+
+    if (poleShadowInZone || this._poleShadowActive) {
+      this.landmarks.setPoleShadowEnabled(poleShadowInZone);
+      if (poleShadowInZone !== this._poleShadowActive || this.currentSpeed > 0.05) {
+        needsShadowUpdate = true;
+      }
+      this._poleShadowActive = poleShadowInZone;
+    }
+
+    if (needsShadowUpdate) {
       this.renderer.shadowMap.needsUpdate = true;
       this._lastShadowLightDir.copy(this._waterLightDir);
       this._shadowNeedsInit = false;

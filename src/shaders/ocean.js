@@ -77,6 +77,9 @@ export const WATER_FRAG = /* glsl */ `
   uniform sampler2D uRefractionMap;
   uniform sampler2D uSceneDepthMap;
   uniform samplerCube uEnvMap;
+  uniform vec2 uLighthousePos;
+  uniform vec2 uStationPos;
+  uniform float uPoleOffsetZ;
 
   varying vec3 vWorldPos;
   varying vec3 vNormal;
@@ -221,6 +224,75 @@ export const WATER_FRAG = /* glsl */ `
       }
     }
 
+    // Waterline contact foam & gentle surge ripples around lighthouse reef, station pilings & utility poles
+    float contactFoam = 0.0;
+
+    // (a) Lighthouse rocky reef + side breakwater boulders
+    vec2 dLh = vWorldPos.xz - uLighthousePos;
+    if (abs(dLh.x) < 22.0 && abs(dLh.y) < 22.0) {
+      float rMain = length(dLh) - 13.0;
+      float rB1 = length(dLh - vec2(5.6, -2.8)) - 4.9;
+      float rB2 = length(dLh - vec2(-6.2, 2.4)) - 4.3;
+      float dReef = min(rMain, min(rB1, rB2));
+      if (dReef < 5.2) {
+        float rockNoise = valueNoise(dLh * 0.34 + vec2(2.3, -1.7));
+        float dMod = dReef + (rockNoise - 0.5) * 1.15;
+        float surgePhase = uTime * 1.15 - dMod * 1.15 + rockNoise * 2.8;
+        float surge = 0.5 + 0.5 * sin(surgePhase);
+        float hug = exp(-max(dMod, 0.0) * 1.05);
+        float ringD = (dMod - (1.25 + surge * 0.95)) / 0.85;
+        float ring = exp(-ringD * ringD) * 0.52;
+        float reefMask = clamp((hug * 0.92 + ring) * smoothstep(-1.4, -0.1, dMod), 0.0, 1.0);
+        if (reefMask > 0.02) {
+          float lace = cellularLace(dLh * 0.62 + vec2(uTime * 0.14, -uTime * 0.10));
+          float spray = smoothstep(0.26, 0.78, lace * 0.82 + reefMask * 0.55);
+          contactFoam = max(contactFoam, spray * reefMask * 0.78);
+        }
+        vec2 outDir = dLh / max(length(dLh), 0.1);
+        slope += outDir * cos(dMod * 2.4 - uTime * 2.1) * exp(-max(dMod, 0.0) * 0.38) * 0.075;
+      }
+    }
+
+    // (b) Floating wooden sea station pilings (4x4 grid) & water-entry timber steps
+    vec2 dSt = vWorldPos.xz - uStationPos;
+    if (abs(dSt.x) < 9.0 && abs(dSt.y) < 9.0) {
+      float gx = clamp(floor((dSt.x + 3.4) / 2.2667 + 0.5), 0.0, 3.0) * 2.2667 - 3.4;
+      float gz = clamp(floor((dSt.y + 6.0) / 4.0 + 0.5), 0.0, 3.0) * 4.0 - 6.0;
+      float dPiling = length(dSt - vec2(gx, gz)) - 0.22;
+      vec2 qStep = abs(dSt - vec2(5.1, 4.2)) - vec2(1.30, 0.48);
+      float dStep = length(max(qStep, vec2(0.0)));
+      float dStSurf = min(dPiling, dStep);
+      if (dStSurf < 1.6) {
+        float lap = 0.68 + 0.32 * sin(uTime * 1.9 - dStSurf * 3.6 + dSt.y * 0.7);
+        float stMask = exp(-max(dStSurf, 0.0) * 2.2) * lap;
+        if (stMask > 0.02) {
+          float lace = cellularLace(dSt * 2.3 + vec2(0.0, uTime * 0.28));
+          contactFoam = max(contactFoam, smoothstep(0.24, 0.78, lace * 0.75 + stMask * 0.58) * stMask * 0.62);
+        }
+        slope += vec2(cos(dStSurf * 5.0 - uTime * 2.6), sin(dStSurf * 5.0 - uTime * 2.6)) * exp(-max(dStSurf, 0.0) * 1.6) * 0.04;
+      }
+    }
+
+    // (c) Submerged utility pole concrete bases (x = +6.6 and x = -5.4, repeating every 64m)
+    float nearRightPole = abs(vWorldPos.x - 6.6);
+    float nearLeftPole = abs(vWorldPos.x + 5.4);
+    if (min(nearRightPole, nearLeftPole) < 1.9 && abs(vWorldPos.z) < 95.0) {
+      float poleX = nearRightPole < nearLeftPole ? 6.6 : -5.4;
+      float dzPole = mod(vWorldPos.z - uPoleOffsetZ + 32.0, 64.0) - 32.0;
+      vec2 dPoleVec = vec2(vWorldPos.x - poleX, dzPole);
+      float dPole = length(dPoleVec) - 0.28;
+      if (dPole < 1.45) {
+        float lap = 0.65 + 0.35 * sin(uTime * 2.1 - dPole * 4.2);
+        float pMask = exp(-max(dPole, 0.0) * 2.4) * lap;
+        if (pMask > 0.02) {
+          float lace = cellularLace(dPoleVec * 2.8 + vec2(uTime * 0.2, -uTime * 0.25));
+          contactFoam = max(contactFoam, smoothstep(0.28, 0.80, lace * 0.72 + pMask * 0.55) * pMask * 0.58);
+        }
+        vec2 pDir = dPoleVec / max(length(dPoleVec), 0.05);
+        slope += pDir * cos(dPole * 5.2 - uTime * 2.8) * exp(-max(dPole, 0.0) * 1.5) * 0.045;
+      }
+    }
+
     // Calm mirror-like water when train stops (uSpeedNorm == 0)
     float calmFactor = mix(0.52, 1.0, uSpeedNorm);
     vec3 N = normalize(vec3(
@@ -291,7 +363,8 @@ export const WATER_FRAG = /* glsl */ `
 
     // Ambient sky/sunset-tinted cellular foam lace (never chalky white, preserves reflections)
     vec3 foamCol = mix(uSkyHorizonColor * 0.88 + uSunColor * 0.18, vec3(0.86, 0.88, 0.92), 0.32);
-    color = mix(color, foamCol, clamp(wakeFoam, 0.0, 0.68));
+    float totalFoam = max(wakeFoam, contactFoam);
+    color = mix(color, foamCol, clamp(totalFoam, 0.0, 0.72));
 
     float horizonFog = 1.0 - exp(-safePow(dist * 0.0020, 1.55));
     color = mix(color, uSkyHorizonColor, clamp(horizonFog, 0.0, 1.0));

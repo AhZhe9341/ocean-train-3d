@@ -41,6 +41,8 @@ export class SeaLandmarks {
 
     // 1. Utility Pole Corridor with Double Crossarms, Porcelain Insulators, Signal Lamps & Catenary Sagging Cables
     this.poleCorridor = new THREE.Group();
+    this.poleShadowMeshes = [];
+    this._poleShadowEnabled = false;
     const pWood = [], pPorcelain = [], pCable = [], pGreen = [], pRed = [], pIron = [];
     const sp = CONFIG.landmarks.poleSpacing;
 
@@ -87,16 +89,19 @@ export class SeaLandmarks {
         }
       }
     }
-    for (const [b, m] of [
-      [pWood, darkWoodMat],
-      [pPorcelain, porcelainMat],
-      [pCable, cableMat],
-      [pGreen, greenSigMat],
-      [pRed, redSigMat],
-      [pIron, ironMat],
+    for (const [b, m, canCastShadow] of [
+      [pWood, darkWoodMat, true],
+      [pPorcelain, porcelainMat, false],
+      [pCable, cableMat, false],
+      [pGreen, greenSigMat, false],
+      [pRed, redSigMat, false],
+      [pIron, ironMat, true],
     ]) {
       const mesh = createMergedMesh(b, m);
-      if (mesh) this.poleCorridor.add(mesh);
+      if (mesh) {
+        this.poleCorridor.add(mesh);
+        if (canCastShadow) this.poleShadowMeshes.push(mesh);
+      }
     }
     this.group.add(this.poleCorridor);
 
@@ -245,6 +250,14 @@ export class SeaLandmarks {
       if (mesh) this.stationGroup.add(mesh);
     }
     this.group.add(this.stationGroup);
+  }
+
+  setPoleShadowEnabled(enabled) {
+    if (this._poleShadowEnabled === enabled) return;
+    this._poleShadowEnabled = enabled;
+    for (const mesh of this.poleShadowMeshes) {
+      mesh.castShadow = enabled;
+    }
   }
 
   update(elapsed, distance, timeOfDay) {
