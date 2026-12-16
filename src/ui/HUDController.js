@@ -28,6 +28,8 @@ export class HUDController {
     this.btnSit = $('btn-sit');
     this.btnSpeed = $('btn-speed');
     this.btnFlow = $('btn-flow');
+    this.btnLamp = $('btn-lamp');
+    this.btnWhistle = $('btn-whistle');
     this.btnMute = $('btn-mute');
     this.btnQuality = $('btn-quality');
     this.btnPhoto = $('btn-photo');
@@ -38,6 +40,7 @@ export class HUDController {
     this.elTelRef.textContent = planarRefLabel;
     this.elTelQuality.textContent = qualityLabel;
 
+    this._abort = new AbortController();
     this.showTelemetry = false;
     this.photoMode = false;
     this._lastHintText = null;
@@ -70,25 +73,30 @@ export class HUDController {
       await actions.onEnter();
     };
 
-    this.elOverlay.addEventListener('click', enterCarriage);
-    this.elEntryBtn.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        enterCarriage();
-      }
-    });
+    const sig = { signal: this._abort.signal };
+    if (this.elOverlay) this.elOverlay.addEventListener('click', enterCarriage, sig);
+    if (this.elEntryBtn) {
+      this.elEntryBtn.addEventListener('keydown', (e) => {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          enterCarriage();
+        }
+      }, sig);
+    }
 
-    this.btnSunset.addEventListener('click', () => actions.onTimePreset(CONFIG.timePresets.sunset));
-    this.btnTwilight.addEventListener('click', () => actions.onTimePreset(CONFIG.timePresets.twilight));
-    this.btnMoonlit.addEventListener('click', () => actions.onTimePreset(CONFIG.timePresets.moonlit));
-    this.btnGaze.addEventListener('click', () => actions.onToggleGaze());
-    this.btnSit.addEventListener('click', () => actions.onToggleSit());
-    this.btnSpeed.addEventListener('click', () => actions.onCycleSpeed(1));
-    this.btnFlow.addEventListener('click', () => actions.onToggleFlow());
-    this.btnMute.addEventListener('click', () => actions.onToggleAudio());
-    this.btnQuality.addEventListener('click', () => actions.onToggleQuality());
-    this.btnPhoto.addEventListener('click', () => actions.onTogglePhoto());
-    this.btnPerf.addEventListener('click', () => actions.onToggleTelemetry());
+    this.btnSunset.addEventListener('click', () => actions.onTimePreset(CONFIG.timePresets.sunset), sig);
+    this.btnTwilight.addEventListener('click', () => actions.onTimePreset(CONFIG.timePresets.twilight), sig);
+    this.btnMoonlit.addEventListener('click', () => actions.onTimePreset(CONFIG.timePresets.moonlit), sig);
+    this.btnGaze.addEventListener('click', () => actions.onToggleGaze(), sig);
+    this.btnSit.addEventListener('click', () => actions.onToggleSit(), sig);
+    this.btnSpeed.addEventListener('click', () => actions.onCycleSpeed(1), sig);
+    this.btnFlow.addEventListener('click', () => actions.onToggleFlow(), sig);
+    this.btnLamp.addEventListener('click', () => actions.onToggleLamp(), sig);
+    this.btnWhistle.addEventListener('click', () => actions.onWhistle(), sig);
+    this.btnMute.addEventListener('click', () => actions.onToggleAudio(), sig);
+    this.btnQuality.addEventListener('click', () => actions.onToggleQuality(), sig);
+    this.btnPhoto.addEventListener('click', () => actions.onTogglePhoto(), sig);
+    this.btnPerf.addEventListener('click', () => actions.onToggleTelemetry(), sig);
 
     window.addEventListener('keydown', (e) => {
       if (e.repeat || this.isOverlayActive()) return;
@@ -97,6 +105,8 @@ export class HUDController {
       else if (e.code === 'Digit3') actions.onTimePreset(CONFIG.timePresets.moonlit);
       else if (e.code === 'KeyQ') actions.onCycleSpeed(1);
       else if (e.code === 'KeyR') actions.onCycleSpeed(-1);
+      else if (e.code === 'KeyL') actions.onToggleLamp();
+      else if (e.code === 'KeyF') actions.onWhistle();
       else if (e.code === 'KeyG') actions.onToggleQuality();
       else if (e.code === 'KeyM') actions.onToggleAudio();
       else if (e.code === 'KeyH') actions.onTogglePhoto();
@@ -105,7 +115,11 @@ export class HUDController {
         e.preventDefault();
         actions.onToggleFlow();
       }
-    });
+    }, sig);
+  }
+
+  dispose() {
+    this._abort.abort();
   }
 
   togglePhotoMode() {
@@ -138,7 +152,7 @@ export class HUDController {
     btn.setAttribute('aria-pressed', String(isActive));
   }
 
-  syncButtons({ timeOfDay, isWindowGaze, isSitting, speedIndex, autoTimeFlow, isMuted, quality }) {
+  syncButtons({ timeOfDay, isWindowGaze, isSitting, speedIndex, autoTimeFlow, cabinDim, isMuted, quality }) {
     this.setBtnActive(this.btnSunset, timeOfDay < 0.35);
     this.setBtnActive(this.btnTwilight, timeOfDay >= 0.35 && timeOfDay < 0.72);
     this.setBtnActive(this.btnMoonlit, timeOfDay >= 0.72);
@@ -149,6 +163,8 @@ export class HUDController {
     this.btnSpeed.textContent = `[Q/R] ${sp.label}`;
     this.setBtnActive(this.btnSpeed, sp.mps > 0);
     this.setBtnActive(this.btnFlow, autoTimeFlow);
+    this.setBtnActive(this.btnLamp, !cabinDim);
+    this.btnLamp.textContent = cabinDim ? '[L] 观星微光' : '[L] 暖灯';
     this.setBtnActive(this.btnMute, !isMuted);
     this.btnMute.textContent = isMuted ? '[M] 已静音' : '[M] 空间声场';
     this.btnQuality.textContent = `[G] ${quality.shortLabel}`;

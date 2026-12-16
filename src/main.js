@@ -1,8 +1,14 @@
 import { OceanTrainApp } from './app/OceanTrainApp.js';
 
-window.addEventListener('load', () => {
+let app = null;
+
+function mountApp() {
+  if (app) {
+    app.dispose();
+    app = null;
+  }
   try {
-    new OceanTrainApp(document.getElementById('canvas-container'));
+    app = new OceanTrainApp(document.getElementById('canvas-container'));
   } catch (err) {
     console.error('OceanTrain initialization failed:', err);
     const box = document.getElementById('error-box');
@@ -11,4 +17,19 @@ window.addEventListener('load', () => {
       box.classList.remove('hidden');
     }
   }
-});
+}
+
+if (document.readyState === 'complete') {
+  mountApp();
+} else {
+  window.addEventListener('load', mountApp, { once: true });
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    if (app) {
+      app.dispose();
+      app = null;
+    }
+  });
+}

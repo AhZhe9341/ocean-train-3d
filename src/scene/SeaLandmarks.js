@@ -6,6 +6,7 @@ import {
   pushBox,
   pushCyl,
   createMergedMesh,
+  disposeObject3D,
 } from './materials.js';
 
 export class SeaLandmarks {
@@ -44,6 +45,8 @@ export class SeaLandmarks {
     this.poleCorridor = new THREE.Group();
     this.poleShadowMeshes = [];
     this._poleShadowEnabled = false;
+    this.lighthouseSweepIntensity = 0.0;
+    this._stationAckStart = -10.0;
     const pWood = [], pPorcelain = [], pCable = [], pGreen = [], pRed = [], pIron = [];
     const sp = CONFIG.landmarks.poleSpacing;
 
@@ -321,6 +324,10 @@ export class SeaLandmarks {
     this.group.add(this.gullsMesh);
   }
 
+  triggerStationAck(elapsed) {
+    this._stationAckStart = elapsed;
+  }
+
   setPoleShadowEnabled(enabled) {
     if (this._poleShadowEnabled === enabled) return;
     this._poleShadowEnabled = enabled;
@@ -334,17 +341,38 @@ export class SeaLandmarks {
     this.poleCorridor.position.z = distance % CONFIG.landmarks.poleSpacing;
 
     const lhSpan = CONFIG.landmarks.lighthouseSpan;
-    this.lighthouseGroup.position.z = ((distance + 210.0) % lhSpan) + CONFIG.landmarks.lighthouseMinZ;
-    this.lighthouseBeacon.rotation.y = elapsed * 0.52;
-    this.lhBeamMat.uniforms.uIntensity.value = THREE.MathUtils.lerp(0.16, 0.62, THREE.MathUtils.smoothstep(timeOfDay, 0.22, 0.85));
+    const lhZ = ((distance + 210.0) % lhSpan) + CONFIG.landmarks.lighthouseMinZ;
+    this.lighthouseGroup.position.z = lhZ;
+    const beaconAngle = elapsed * 0.52;
+    this.lighthouseBeacon.rotation.y = beaconAngle;
+    const beamNightVis = THREE.MathUtils.smoothstep(timeOfDay, 0.20, 0.85);
+    this.lhBeamMat.uniforms.uIntensity.value = THREE.MathUtils.lerp(0.16, 0.62, beamNightVis);
+
+    // Exact geometric alignment between dual rotating lighthouse beams and the train carriage at (0, 0)
+    const lhX = this.lighthouseGroup.position.x;
+    const lhDist = Math.hypot(lhX, lhZ);
+    const distAtten = 1.0 - THREE.MathUtils.smoothstep(lhDist, 74.0, 175.0);
+    if (distAtten > 0.005) {
+      const bx = Math.cos(beaconAngle);
+      const bz = -Math.sin(beaconAngle);
+      const align = Math.abs((bx * (-lhX) + bz * (-lhZ)) / Math.max(lhDist, 1.0));
+      const beamLobe = Math.pow(Math.max(align, 0.0), 16.0);
+      this.lighthouseSweepIntensity = beamLobe * distAtten * THREE.MathUtils.lerp(0.28, 1.0, beamNightVis);
+    } else {
+      this.lighthouseSweepIntensity = 0.0;
+    }
 
     const stSpan = CONFIG.landmarks.stationSpan;
     this.stationGroup.position.z = ((distance + 440.0) % stSpan) + CONFIG.landmarks.stationMinZ;
 
-    // Floating sea station eaves lanterns glow softly warmer when the train docks alongside
+    // Floating sea station eaves lanterns glow warmer on docking and answer train whistles with a gentle double-pulse
     const baseEmissive = THREE.MathUtils.lerp(2.1, 3.0, THREE.MathUtils.smoothstep(timeOfDay, 0.20, 0.80));
     const dockBoost = atStation ? (0.75 + 0.28 * Math.sin(elapsed * 2.2)) : 0.0;
-    this.stationGlowMat.emissiveIntensity = baseEmissive + dockBoost;
+    const ackAge = elapsed - this._stationAckStart;
+    const ackPulse = (ackAge >= 0 && ackAge < 2.4)
+      ? Math.pow(Math.sin((ackAge / 2.4) * Math.PI * 2.0), 2.0) * 1.85 * (1.0 - ackAge / 2.4)
+      : 0.0;
+    this.stationGlowMat.emissiveIntensity = baseEmissive + dockBoost + ackPulse;
 
     // Distant seagulls soar during sunset & twilight and roost out of sight in deep night
     const gullVis = 1.0 - THREE.MathUtils.smoothstep(timeOfDay, 0.52, 0.72);
@@ -382,5 +410,9 @@ export class SeaLandmarks {
       }
       this.gullsMesh.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  dispose() {
+    disposeObject3D(this.group);
   }
 }

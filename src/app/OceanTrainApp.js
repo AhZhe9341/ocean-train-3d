@@ -4,6 +4,7 @@ import { WATER_VERT, WATER_FRAG, TRACK_FRAG } from '../shaders/ocean.js';
 import { SKY_VERT, SKY_FRAG } from '../shaders/sky.js';
 import { CarriageInterior } from '../scene/CarriageInterior.js';
 import { SeaLandmarks } from '../scene/SeaLandmarks.js';
+import { disposeObject3D } from '../scene/materials.js';
 import {
   detectSafeHDRType,
   detectGPUName,
@@ -53,8 +54,13 @@ export class OceanTrainApp {
     this._shadowNeedsInit = true;
     this._poleShadowActive = false;
     this._lastShadowLightDir = new THREE.Vector3();
-    this._landmarkAudioPos = { lighthouseX: 74.0, lighthouseZ: -140.0, stationX: CONFIG.landmarks.stationX, stationZ: -240.0, atStation: false };
+    this._landmarkAudioPos = { lighthouseX: 74.0, lighthouseZ: -140.0, stationX: CONFIG.landmarks.stationX, stationZ: -240.0, atStation: false, timeOfDay: this.timeOfDay };
     this.autoTimeFlow = true;
+    this.cabinDim = false;
+    this._cabinDimLerp = 0.0;
+    this._whistleCooldownUntil = 0;
+    this._toastText = '';
+    this._toastUntil = 0;
 
     this.speedIndex = 0;
     this.currentSpeed = CONFIG.speeds[0].mps;
@@ -65,6 +71,8 @@ export class OceanTrainApp {
 
     this.isMuted = false;
     this.lastPhaseIndex = -1;
+    this._abort = new AbortController();
+    this._disposed = false;
     this._rafId = 0;
     this._isPageHidden = false;
     this._lockHintUntil = 0;
@@ -101,11 +109,11 @@ export class OceanTrainApp {
     });
     this.planarRefLabel = `${pRefW}×${pRefH}`;
 
-    // 2. Offscreen Seabed Refraction RT (with DepthTexture)
+    // 2. Offscreen Seabed Refraction RT (32-bit UnsignedByte cuts 50% bandwidth for diffuse LDR seabed + keeps DepthTexture)
     const refW = Math.max(1, Math.floor(window.innerWidth * this.quality.refractionScale));
     const refH = Math.max(1, Math.floor(window.innerHeight * this.quality.refractionScale));
     this.refractionRT = new THREE.WebGLRenderTarget(refW, refH, {
-      type: this.hdrType,
+      type: THREE.UnsignedByteType,
       samples: 0,
       depthTexture: new THREE.DepthTexture(refW, refH, THREE.UnsignedIntType),
     });
@@ -182,6 +190,7 @@ export class OceanTrainApp {
         uTime: { value: 0 },
         uDistance: { value: 0 },
         uSpeedNorm: { value: 1.0 },
+        uNightMask: { value: 0.0 },
         uRefMatrix: { value: this.refMatrix },
         uCameraNear: { value: this.camera.near },
         uCameraFar: { value: this.camera.far },
@@ -234,6 +243,11 @@ export class OceanTrainApp {
       this.scene.add(lamp);
       this.lampLights.push(lamp);
     }
+
+    // Dynamic warm searchlight sweep entering the right panoramic windows when passing the lighthouse
+    this.lighthouseSweepLight = new THREE.PointLight('#ffe2a8', 0.0, 26.0, 1.35);
+    this.lighthouseSweepLight.position.set(4.4, 2.55, 0.0);
+    this.scene.add(this.lighthouseSweepLight);
 
     // 9. Post-Processing, Controller & Audio
     this.pipeline = new CinematicPipeline(
@@ -318,9 +332,41 @@ export class OceanTrainApp {
       isSitting: this.fpsController.isSitting,
       speedIndex: this.speedIndex,
       autoTimeFlow: this.autoTimeFlow,
+      cabinDim: this.cabinDim,
       isMuted: this.isMuted,
       quality: this.quality,
     });
+  }
+
+  toggleCabinDim() {
+    this.cabinDim = !this.cabinDim;
+    this.syncHUD();
+  }
+
+  triggerWhistle() {
+    const now = performance.now();
+    if (now < this._whistleCooldownUntil) return;
+    this._whistleCooldownUntil = now + 2600;
+
+    const lhZ = this.landmarks.lighthouseGroup.position.z;
+    const stZ = this.landmarks.stationGroup.position.z;
+    const nearLighthouse = Math.abs(lhZ) < 185.0;
+    const nearStation = Math.abs(stZ) < 85.0;
+
+    if (!this.isMuted && this.hud.isOverlayRemoved()) {
+      this.audioEngine.initAndStart()
+        .then(() => this.audioEngine.playTrainWhistle({ nearLighthouse, nearStation }))
+        .catch(() => {});
+    }
+
+    if (nearStation) {
+      this.landmarks.triggerStationAck(this.clock.getElapsedTime());
+      this._toastText = '海上小站暖灯与风铃回应了汽笛';
+      this._toastUntil = now + 3400;
+    } else if (nearLighthouse) {
+      this._toastText = '远方灯塔雾号在海面回应了汽笛';
+      this._toastUntil = now + 3400;
+    }
   }
 
   setTimePreset(val) {
@@ -407,11 +453,13 @@ export class OceanTrainApp {
     this.sunLight.color.copy(this._activeKeyColor);
     this.sunLight.intensity = THREE.MathUtils.lerp(3.5, 0.95, tod);
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.68, 0.34, nightMask);
-    const lampBoost = THREE.MathUtils.lerp(1.6, 4.2, tod);
+    const lampScale = THREE.MathUtils.lerp(1.0, 0.16, this._cabinDimLerp);
+    const lampBoost = THREE.MathUtils.lerp(1.6, 4.2, tod) * lampScale;
     for (const l of this.lampLights) l.intensity = lampBoost;
 
     const wu = this.waterMat.uniforms;
     wu.uTime.value = elapsed;
+    wu.uNightMask.value = nightMask;
     wu.uWaterLightDir.value.copy(this._waterLightDir);
     wu.uSunColor.value.copy(this._activeKeyColor);
     wu.uSkyHorizonColor.value.copy(this._horizonCol);
@@ -447,6 +495,8 @@ export class OceanTrainApp {
         this.autoTimeFlow = !this.autoTimeFlow;
         this.syncHUD();
       },
+      onToggleLamp: () => this.toggleCabinDim(),
+      onWhistle: () => this.triggerWhistle(),
       onToggleAudio: () => this.toggleAudio(),
       onToggleQuality: () => this.toggleQuality(),
       onTogglePhoto: () => {
@@ -460,6 +510,8 @@ export class OceanTrainApp {
     });
     this.syncHUD();
 
+    const sig = { signal: this._abort.signal };
+
     document.addEventListener('visibilitychange', () => {
       this._isPageHidden = document.hidden;
       if (document.hidden) {
@@ -472,28 +524,28 @@ export class OceanTrainApp {
         this.audioEngine.resume();
         this.clock.getDelta();
         this.hud.resetFrameTimer();
-        if (!this._rafId) this._rafId = requestAnimationFrame(this.animate);
+        if (!this._rafId && !this._disposed) this._rafId = requestAnimationFrame(this.animate);
       }
-    });
+    }, sig);
 
     document.addEventListener('pointerlockchange', () => {
       this._lockHintUntil = document.pointerLockElement === this.renderer.domElement
         ? performance.now() + 3400
         : 0;
-    });
+    }, sig);
 
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
       this.hud.setHealth('CONTEXT LOST', false);
-    });
+    }, sig);
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
       this.hud.setHealth('OK', true);
       this.updateEnvironmentReflection();
       this.renderer.shadowMap.needsUpdate = true;
-    });
-    window.addEventListener('resize', () => this.handleResize());
+    }, sig);
+    window.addEventListener('resize', () => this.handleResize(), sig);
   }
 
   handleResize() {
@@ -558,7 +610,7 @@ export class OceanTrainApp {
   }
 
   animate = () => {
-    if (this._isPageHidden) {
+    if (this._isPageHidden || this._disposed) {
       this._rafId = 0;
       return;
     }
@@ -586,6 +638,7 @@ export class OceanTrainApp {
     this.waterMat.uniforms.uSpeedNorm.value = speedNorm;
     this.trackMat.uniforms.uDistance.value = this.distance;
 
+    this._cabinDimLerp = THREE.MathUtils.lerp(this._cabinDimLerp, this.cabinDim ? 1.0 : 0.0, 1.0 - Math.exp(-dt * 4.5));
     const lighting = this.syncTimeOfDayLighting(elapsed);
 
     // Check station docking state & trigger pneumatic brake hiss when coming to a full stop
@@ -615,6 +668,14 @@ export class OceanTrainApp {
     this._landmarkAudioPos.stationX = stPos.x;
     this._landmarkAudioPos.stationZ = stPos.z;
     this._landmarkAudioPos.atStation = atStation;
+    this._landmarkAudioPos.timeOfDay = this.timeOfDay;
+
+    // Sweep warm lighthouse searchlight across the cabin interior when its beam aligns with the train
+    const sweep = this.landmarks.lighthouseSweepIntensity;
+    this.lighthouseSweepLight.intensity = sweep * THREE.MathUtils.lerp(5.2, 7.6, this._cabinDimLerp);
+    if (sweep > 0.005) {
+      this.lighthouseSweepLight.position.z = THREE.MathUtils.clamp(lhPos.z * 0.12, -5.2, 5.2);
+    }
 
     const prev = this.fpsController._state;
     const railClackImpulse = this.audioEngine.update(
@@ -624,13 +685,16 @@ export class OceanTrainApp {
 
     this.carriage.update(
       elapsed, dt, this.distance, speedNorm, lighting.activeKeyColor, lighting.elev,
-      railClackImpulse, this.timeOfDay, this.fpsController.reducedMotion
+      railClackImpulse, this.timeOfDay, this.fpsController.reducedMotion, this._cabinDimLerp
     );
     this.pipeline.setFocusByGaze(state.isWindowGaze, state.pitch, this.camera.position.y);
     this.skyMesh.position.copy(this.camera.position);
 
     let hintText = '';
-    if (state.isWindowGaze) {
+    const nowPerf = performance.now();
+    if (this._toastUntil > nowPerf && this._toastText) {
+      hintText = this._toastText;
+    } else if (state.isWindowGaze) {
       hintText = state.isOnDeck
         ? '按 [E] 离开护栏 · 俯视可观车尾破水白沫与铁轨'
         : '按 [E] 返回走廊 · 向下俯视观察水下铁轨焦散';
@@ -644,7 +708,7 @@ export class OceanTrainApp {
       hintText = '按 [E] 倚窗看海 · 按 [C] 落座';
     } else if (nearStation && this.targetSpeed > 0) {
       hintText = '左侧驶过海上小站 · 可按 [Q/R] 减速停靠';
-    } else if (this._lockHintUntil > performance.now()) {
+    } else if (this._lockHintUntil > nowPerf) {
       hintText = '视角已锁定 · 按 [ESC] 释放鼠标操作底部控制栏';
     }
 
@@ -668,21 +732,28 @@ export class OceanTrainApp {
       this.updateEnvironmentReflection(true);
     }
 
-    // Pass 1：水面平面反射（跳过天空，仅渲染地标与前节车厢/大灯）
-    this.renderPlanarReflection();
+    // Always refresh camera forward vector before pass culling checks
+    this.camera.getWorldDirection(this._camForward);
+    // Vertical FOV is 44 deg (half-FOV 22 deg = 0.384 rad); above 0.42 rad pitch the ocean plane sits completely below the frustum
+    const oceanInView = state.pitch <= 0.42;
 
-    // Pass 2：0.5x 折射（仅海底与铁轨）
-    this.waterMesh.visible = false;
-    this.carriage.group.visible = false;
-    this.landmarks.group.visible = false;
-    this.skyMesh.visible = false;
-    this.renderer.setRenderTarget(this.refractionRT);
-    this.renderer.render(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
-    this.carriage.group.visible = true;
-    this.landmarks.group.visible = true;
-    this.waterMesh.visible = true;
-    this.skyMesh.visible = true;
+    if (oceanInView) {
+      // Pass 1：水面平面反射（跳过天空，仅渲染地标与前节车厢/大灯）
+      this.renderPlanarReflection();
+
+      // Pass 2：低分辨率海底折射（仅海底与铁轨）
+      this.waterMesh.visible = false;
+      this.carriage.group.visible = false;
+      this.landmarks.group.visible = false;
+      this.skyMesh.visible = false;
+      this.renderer.setRenderTarget(this.refractionRT);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.carriage.group.visible = true;
+      this.landmarks.group.visible = true;
+      this.waterMesh.visible = true;
+      this.skyMesh.visible = true;
+    }
 
     // Dynamic sunset utility pole shadows sweeping through right panoramic windows (disabled at night / outside shadow window)
     const poleSpacing = CONFIG.landmarks.poleSpacing;
@@ -713,4 +784,31 @@ export class OceanTrainApp {
 
     this.hud.recordFrameSample(performance.now(), this.renderer.info.render, speedKmh, zoneLabel);
   };
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
+    }
+    this._abort.abort();
+    this.hud.dispose();
+    this.fpsController.dispose();
+    this.audioEngine.dispose();
+    this.pipeline.dispose();
+    this.carriage.dispose();
+    this.landmarks.dispose();
+    disposeObject3D(this.scene);
+    disposeObject3D(this.skyScene);
+    this.planarRefRT.dispose();
+    this.refractionRT.depthTexture?.dispose();
+    this.refractionRT.dispose();
+    this.envCubeRT.dispose();
+    if (this.currentPmremRT) this.currentPmremRT.dispose();
+    this.pmrem.dispose();
+    if (this.sunLight.shadow.map) this.sunLight.shadow.map.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
 }

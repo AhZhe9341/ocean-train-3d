@@ -30,7 +30,9 @@ export class FirstPersonController {
     this.stepCycle = 0;
     this.lastStepPhase = 0;
 
-    this.reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this._abort = new AbortController();
+    this._motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    this.reducedMotion = !!(this._motionQuery && this._motionQuery.matches);
     this.windowCenters = [-4.8, -2.4, 0.0, 2.4, 4.8];
     this.onStateChange = null;
     this.onFootstep = null;
@@ -269,6 +271,15 @@ export class FirstPersonController {
   }
 
   bindEvents() {
+    const sig = { signal: this._abort.signal };
+    const passiveSig = { passive: true, signal: this._abort.signal };
+
+    if (this._motionQuery && this._motionQuery.addEventListener) {
+      this._motionQuery.addEventListener('change', (e) => {
+        this.reducedMotion = e.matches;
+      }, sig);
+    }
+
     const clearInput = () => {
       this.keys.clear();
       this.isDragging = false;
@@ -278,23 +289,23 @@ export class FirstPersonController {
       this.keys.add(e.code);
       if (e.code === 'KeyE' && !e.repeat) this.toggleWindowGaze();
       if (e.code === 'KeyC' && !e.repeat) this.toggleSit();
-    });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', clearInput);
+    }, sig);
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code), sig);
+    window.addEventListener('blur', clearInput, sig);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) clearInput();
-    });
+    }, sig);
 
     document.addEventListener('pointerlockchange', () => {
       this.isPointerLocked = document.pointerLockElement === this.domElement;
-    });
+    }, sig);
 
     this.domElement.addEventListener('mousedown', (e) => {
       this.isDragging = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
-    });
-    window.addEventListener('mouseup', () => (this.isDragging = false));
+    }, sig);
+    window.addEventListener('mouseup', () => (this.isDragging = false), sig);
 
     window.addEventListener('mousemove', (e) => {
       if (this.isPointerLocked) {
@@ -306,15 +317,15 @@ export class FirstPersonController {
         this.lastMouseY = e.clientY;
         this.applyLookDelta(dx * 1.3, dy * 1.3);
       }
-    });
+    }, sig);
 
     for (const b of document.querySelectorAll('#touch-pad button')) {
       const stop = () => this.keys.delete(b.dataset.key);
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         this.keys.add(b.dataset.key);
-      });
-      for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, stop);
+      }, sig);
+      for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, stop, sig);
     }
 
     const lookTouch = (list) => Array.from(list).find((t) => t.identifier === this.touchId);
@@ -326,10 +337,10 @@ export class FirstPersonController {
         this.lastMouseX = t.clientX;
         this.lastMouseY = t.clientY;
       }
-    }, { passive: true });
+    }, passiveSig);
     const endLook = (e) => { if (lookTouch(e.changedTouches)) this.isDragging = false; };
-    window.addEventListener('touchend', endLook);
-    window.addEventListener('touchcancel', endLook);
+    window.addEventListener('touchend', endLook, sig);
+    window.addEventListener('touchcancel', endLook, sig);
     window.addEventListener('touchmove', (e) => {
       const t = lookTouch(e.touches);
       if (this.isDragging && t) {
@@ -339,6 +350,14 @@ export class FirstPersonController {
         this.lastMouseY = t.clientY;
         this.applyLookDelta(dx * 1.5, dy * 1.5);
       }
-    }, { passive: true });
+    }, passiveSig);
+  }
+
+  dispose() {
+    this._abort.abort();
+    this.keys.clear();
+    if (document.pointerLockElement === this.domElement && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
   }
 }

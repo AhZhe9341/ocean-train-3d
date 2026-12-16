@@ -285,3 +285,15 @@ canvas {
   max-width: 520px;
   text-align: center;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  #entry-overlay,
+  #entry-btn,
+  #gaze-hint,
+  #hud-bar,
+  .hud-btn,
+  #telemetry-panel {
+    transition: none !important;
+    animation: none !important;
+  }
+}

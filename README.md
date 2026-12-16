@@ -1,37 +1,48 @@
 # 海上列车 · Ocean Train 3D (Route A 极致写真版)
 
-基于 Three.js 与 WebGL2 构建的《海上列车》沉浸式 3D 场景工程，已配置好 **Vite 模块化开发结构** 与 **GitHub Pages 自动部署工作流**。
+基于 Three.js 与 WebGL2 构建的《海上列车》沉浸式 3D 场景工程，内置核显三档自适应画质、Vite 模块化分包、静态质检门禁与 GitHub Pages 自动部署。
+
+## 核心特性
+
+* **实时海天与倒影管线**：6 阶解析微浪 + 4 层 Gerstner 顶点海浪、跳过天空体积云的对象级平面镜像倒影（含前节联挂车厢、暖灯、灯塔光束与水上小站）、灯塔礁石/木桩/电线杆水线接触浪花、分帧更新环境立方体。
+* **零画质损失后期与核显自适应**：启动自动识别 Intel Iris Xe / UHD 等核显进入「平衡 (推荐)」档，支持 `[G]` 在极致 / 平衡 / 流畅三档切换；合并 ACESFilmic 色调映射与胶片后期 Pass，空闲时跳过 Bokeh 拷贝并按需懒分配 HDR 景深缓冲。
+* **复古车厢与互动彩蛋**：主厢漫步、常开露天车尾观景台、`[E]` 倚窗/凭栏浅景深、`[C]` 丝绒落座、`[L]` 观星微光调暗暖灯、米制微透镜水珠折射、日落电线杆动态杆影、灯塔旋转光束扫过车厢、夜间“蓝眼泪”荧光尾浪、远景盘旋海鸥剪影，以及水上木造小站停靠彩蛋。
+* **Web Audio HRTF 空间声场**：双路去相关海浪、铁轨接缝节奏、车体摇晃木响、日落海鸥远鸣、远景灯塔雾号、小站风铃，以及 `[F]` 复古列车汽笛与灯塔/小站互动回响，后台切屏自动休眠并完整清理生命周期资源。
 
 ## 目录结构
 
 ```text
 ocean-train-3d/
-├── .github/workflows/deploy.yml   # 推送至 main 分支自动构建并部署到 GitHub Pages
-├── .vscode/                       # VS Code 推荐插件（GLSL 语法高亮等）与格式化配置
-├── index.html                     # 页面入口与 HUD DOM 结构
+├── .github/workflows/deploy.yml   # 推送至 main 分支自动执行质检、构建并部署 GitHub Pages
+├── .vscode/                       # VS Code 推荐插件（GLSL 高亮等）与格式化配置
+├── scripts/
+│   └── check.mjs                  # 零依赖静态质检（V8 语法、导入导出、GLSL NaN/冲突、Uniform 与 DOM 校验）
+├── index.html                     # 页面入口、无障碍标注与 HUD DOM 结构
 ├── package.json
-├── vite.config.js                 # 使用相对路径 base: './'，兼容任意 GitHub 仓库名
+├── vite.config.js                 # 相对路径 base: './' 与 vendor-three 独立分包
 └── src/
-    ├── main.js                    # 启动入口
-    ├── style.css                  # 原生无毛玻璃阻塞 HUD 样式
-    ├── config.js                  # 天时、车速、画质档位与沿途地标参数表
+    ├── main.js                    # 启动入口与 Vite HMR 生命周期回收
+    ├── style.css                  # 原生无毛玻璃阻塞 HUD 样式与 prefers-reduced-motion 适配
+    ├── config.js                  # 天时、车速、三档画质与沿途地标参数表
     ├── shaders/
-    │   ├── ocean.js               # 8 阶解析海浪、实时平面倒影、双层尾浪与海底焦散 GLSL
-    │   ├── sky.js                 # 物理大气散射、3D 体积云、银河与星场 GLSL
-    │   ├── carriage.js            # 车窗米制微透镜折射、丁达尔光束、灯塔体积光与浮尘 GLSL
-    │   └── post.js                # 黄金角散景景深（Bokeh DoF）与胶片后期 GLSL
+    │   ├── ocean.js               # 6 阶解析海浪、实时平面倒影、双层尾浪、水线接触浪花与海底焦散 GLSL
+    │   ├── sky.js                 # 物理大气散射、3D 体积云、银河与球面星场 GLSL
+    │   ├── carriage.js            # 车窗米制水珠折射、丁达尔光束、灯塔体积光、浮尘与海鸥剪影 GLSL
+    │   └── post.js                # 黄金角散景景深（Bokeh DoF）与合并 ACESFilmic 胶片后期 GLSL
     ├── scene/
-    │   ├── materials.js           # 几何体合批与烘焙接触阴影（Contact AO）PBR 材质
-    │   ├── CarriageInterior.js    # 复古主厢、常开阳台门、实例化摇摆吊环与前节联挂车厢
-    │   └── SeaLandmarks.js        # 海上电线杆与下垂电缆、旋转探照灯塔与水上木造小站
+    │   ├── materials.js           # 几何体合批、烘焙 Contact AO 材质与通用 GPU 资源回收
+    │   ├── CarriageInterior.js    # 复古主厢、露天观景台、实例化吊环/丁达尔光束与前节联挂车厢
+    │   └── SeaLandmarks.js        # 海上电线杆与动态杆影、灯塔礁石、水上木造小站与实例化盘旋海鸥
     ├── render/
-    │   └── CinematicPipeline.js   # HDR 双阶段抓屏折射与后期管线
+    │   └── CinematicPipeline.js   # HDR 抓屏折射、空闲景深直通与合并色调映射后期管线
     ├── controls/
-    │   └── FirstPersonController.js # 第一人称漫步、[E] 倚窗/凭栏与 [C] 丝绒落座
+    │   └── FirstPersonController.js # 第一人称漫步、[E] 倚窗/凭栏、[C] 落座与动态减动效监听
     ├── audio/
-    │   └── SpatialAudioEngine.js  # Web Audio HRTF 双路去相关海浪、铁轨接缝与木甲板脚步声
+    │   └── SpatialAudioEngine.js  # Web Audio HRTF 海浪、铁轨、雾号、小站风铃与气刹/发车铜铃合成
+    ├── ui/
+    │   └── HUDController.js       # HUD 交互、快捷键绑定、状态脏检查与 p95/Max 帧时统计
     └── app/
-        └── OceanTrainApp.js       # 主循环与渲染编排
+        └── OceanTrainApp.js       # 主循环、视锥离屏剔除与渲染编排
 ```
 
 ## VS Code 本地开发
@@ -42,19 +53,13 @@ ocean-train-3d/
    npm install
    npm run dev
    ```
-3. 浏览器自动打开 `http://localhost:5173`，修改 `src/` 下任意模块或 GLSL 着色器即可实时热更新。
+3. 提交前可运行静态质检与生产构建：
+   ```bash
+   npm run check
+   npm run build
+   ```
 
 ## 部署到 GitHub Pages
 
-1. 在 GitHub 新建一个仓库（例如 `ocean-train-3d`）。
-2. 在项目根目录执行：
-   ```bash
-   git init
-   git add .
-   git commit -m "feat: initialize Ocean Train 3D Vite project"
-   git branch -M main
-   git remote add origin https://github.com/<你的用户名>/<你的仓库名>.git
-   git push -u origin main
-   ```
-3. 打开 GitHub 仓库的 **Settings -> Pages**，将 **Build and deployment -> Source** 改为 **GitHub Actions**。
-4. 等待 Actions 中的 `Deploy Ocean Train 3D to GitHub Pages` 运行完成，即可通过 `https://<你的用户名>.github.io/<你的仓库名>/` 访问线上版本。
+1. 在 GitHub 仓库的 **Settings -> Pages** 中，将 **Build and deployment -> Source** 设为 **GitHub Actions**。
+2. 推送至 `main` 分支后，Actions 会自动执行 `npm run check` -> `npm run build` 并发布到 GitHub Pages。

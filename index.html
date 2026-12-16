@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>海上列车 · Ocean Train 3D (Route A 极致写真版)</title>
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
-  <div id="canvas-container"></div>
+  <div id="canvas-container" role="img" aria-label="海上列车 3D 实时互动场景"></div>
 
   <!-- Accessible Entry Overlay -->
   <div id="entry-overlay" role="dialog" aria-modal="true" aria-label="进入海上列车">
@@ -16,7 +16,7 @@
     <button id="entry-btn" type="button">ENTER CARRIAGE</button>
     <div class="entry-tips">
       WASD 漫步主厢与车尾露天观景台 · 鼠标/触屏环顾 · [E] 倚窗/凭栏 · [C] 丝绒落座<br />
-      [Q/R] 调速/海中停靠 · [1/2/3] 切换天时 · [G] 极致/平衡画质 · [H] 纯净拍照 · [P] 诊断
+      [Q/R] 调速/海中停靠 · [1/2/3] 切换天时 · [L] 观星调光 · [F] 汽笛回应 · [G] 画质 · [H] 纯净 · [P] 诊断
     </div>
   </div>
 
@@ -67,6 +67,8 @@
       <button id="btn-sit" class="glass-pill hud-btn" type="button" aria-pressed="false">[C] 落座</button>
       <button id="btn-speed" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Q/R] 60 km/h</button>
       <button id="btn-flow" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Space] 天时流动</button>
+      <button id="btn-lamp" class="glass-pill hud-btn active" type="button" aria-pressed="true">[L] 暖灯</button>
+      <button id="btn-whistle" class="glass-pill hud-btn" type="button">[F] 汽笛</button>
       <button id="btn-mute" class="glass-pill hud-btn active" type="button" aria-pressed="true">[M] 空间声场</button>
       <button id="btn-quality" class="glass-pill hud-btn active" type="button" aria-pressed="true">[G] 极致</button>
       <button id="btn-photo" class="glass-pill hud-btn" type="button" aria-pressed="false">[H] 纯净</button>

@@ -73,6 +73,8 @@ export class CarriageInterior {
       emissiveIntensity: 2.2,
       roughness: 0.2,
     });
+    this.lampBulbMat = lampBulbMat;
+    this._baseLampColor = new THREE.Color('#ffb86c');
     const tailLampMat = new THREE.MeshStandardMaterial({
       color: '#ff6e48',
       emissive: new THREE.Color('#ff3e1c'),
@@ -251,9 +253,9 @@ export class CarriageInterior {
     this.mainCarGroup.add(rearSlidingDoorGlass);
 
     // Warm interior spill light illuminating the wooden balcony threshold
-    const doorwaySpill = new THREE.PointLight('#ffaa58', 1.35, 4.8, 1.8);
-    doorwaySpill.position.set(0, 2.48, 7.22);
-    this.mainCarGroup.add(doorwaySpill);
+    this.doorwaySpill = new THREE.PointLight('#ffaa58', 1.35, 4.8, 1.8);
+    this.doorwaySpill.position.set(0, 2.48, 7.22);
+    this.mainCarGroup.add(this.doorwaySpill);
 
     // 5. Walkable Rear Open-Air Observation Deck (z ∈ [7.0, 10.6])
     pushBox(bDarkMahog, 2.72, 0.14, 3.65, 0, 0.55, 8.80);
@@ -557,16 +559,23 @@ export class CarriageInterior {
     }
 
     // Subtle interior glow light in front carriage
-    const frontCarGlow = new THREE.PointLight('#ffaa58', 2.0, 14.0, 1.6);
-    frontCarGlow.position.set(0, 2.55, fcZ);
-    this.frontCarGroup.add(frontCarGlow);
+    this.frontCarGlow = new THREE.PointLight('#ffaa58', 2.0, 14.0, 1.6);
+    this.frontCarGlow.position.set(0, 2.55, fcZ);
+    this.frontCarGroup.add(this.frontCarGlow);
   }
 
-  update(elapsed, dt, distance, speedNorm, sunColor, sunElevation, railClackImpulse, timeOfDay, reducedMotion) {
+  update(elapsed, dt, distance, speedNorm, sunColor, sunElevation, railClackImpulse, timeOfDay, reducedMotion, cabinDim = 0.0) {
     this.windowGlassMat.uniforms.uTime.value = elapsed;
     this.windowGlassMat.uniforms.uDistance.value = distance;
     this.windowGlassMat.uniforms.uSpeedNorm.value = speedNorm;
     this.windowGlassMat.uniforms.uSunColor.value.copy(sunColor);
+
+    // Smooth stargazing dimmer for interior lamps, doorway spill, front carriage glow & glass lamp reflections
+    const lampScale = THREE.MathUtils.lerp(1.0, 0.18, cabinDim);
+    this.lampBulbMat.emissiveIntensity = THREE.MathUtils.lerp(2.2, 0.48, cabinDim);
+    this.doorwaySpill.intensity = 1.35 * lampScale;
+    this.frontCarGlow.intensity = 2.0 * THREE.MathUtils.lerp(1.0, 0.24, cabinDim);
+    this.windowGlassMat.uniforms.uInteriorLampColor.value.copy(this._baseLampColor).multiplyScalar(lampScale);
 
     // Sync god ray angle and opacity to sun elevation
     const rayStrength = THREE.MathUtils.smoothstep(sunElevation, -0.02, 0.12);

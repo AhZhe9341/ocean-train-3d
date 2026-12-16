@@ -16,6 +16,8 @@ export class SpatialAudioEngine {
     this.landmarkFilter = null;
     this.lighthousePanner = null;
     this.stationPanner = null;
+    this.gullPanner = null;
+    this.whistlePanner = null;
     this.creakPanner = null;
     this.noiseBuffer = null;
 
@@ -27,6 +29,7 @@ export class SpatialAudioEngine {
     this.nextRainDropTime = 0;
     this.nextFoghornTime = 0;
     this.nextChimeTime = 0;
+    this.nextGullTime = 0;
     this.nextCreakTime = 0;
 
     this.tmpForward = new THREE.Vector3();
@@ -59,6 +62,7 @@ export class SpatialAudioEngine {
     this.nextRainDropTime = t0 + 0.35;
     this.nextFoghornTime = t0 + 3.0;
     this.nextChimeTime = t0 + 1.5;
+    this.nextGullTime = t0 + 4.5;
     this.nextCreakTime = t0 + 5.5;
   }
 
@@ -72,6 +76,15 @@ export class SpatialAudioEngine {
     if (this.ctx && this.ctx.state === 'suspended' && !this.isMuted) {
       this.ctx.resume().catch(() => {});
     }
+  }
+
+  dispose() {
+    this.isStarted = false;
+    if (this.ctx && this.ctx.state !== 'closed') {
+      this.ctx.close().catch(() => {});
+    }
+    this.ctx = null;
+    this.noiseBuffer = null;
   }
 
   toggleMute() {
@@ -173,6 +186,14 @@ export class SpatialAudioEngine {
           this.nextChimeTime = landmarkPos.atStation
             ? (now + 1.9 + Math.random() * 1.9)
             : (now + 3.2 + Math.random() * 2.8);
+        }
+
+        // Distant coastal seagull cries during sunset & twilight (silent at night)
+        if (landmarkPos.timeOfDay < 0.56 && now >= this.nextGullTime) {
+          const gullZ = THREE.MathUtils.clamp(landmarkPos.lighthouseZ, -65, 45) + (Math.random() - 0.5) * 18;
+          this.setPannerPos(this.gullPanner, 34.0 + Math.random() * 18.0, 14.0 + Math.random() * 8.0, gullZ, now);
+          this.triggerSeagullCall(now);
+          this.nextGullTime = now + 8.5 + Math.random() * 9.0;
         }
       }
     }
@@ -386,8 +407,129 @@ export class SpatialAudioEngine {
     this.stationPanner.rolloffFactor = 1.25;
     this.stationPanner.connect(this.landmarkFilter);
 
+    this.gullPanner = this.createPanner(ctx, 18.0, 140.0);
+    this.gullPanner.rolloffFactor = 1.2;
+    this.gullPanner.connect(this.landmarkFilter);
+
+    this.whistlePanner = this.createPanner(ctx, 12.0, 120.0);
+    this.whistlePanner.rolloffFactor = 0.85;
+    this.whistlePanner.connect(this.masterGain);
+    this.setPannerPos(this.whistlePanner, 0.0, 3.2, -22.0, ctx.currentTime);
+
     this.creakPanner = this.createPanner(ctx, 0.9, 8.0);
     this.creakPanner.connect(this.masterGain);
+  }
+
+  // Nostalgic warm three-chime vintage train whistle with open-sea echo & landmark replies
+  playTrainWhistle({ nearLighthouse = false, nearStation = false } = {}) {
+    if (!this.isStarted || !this.ctx || this.isMuted || !this.whistlePanner || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const triggerChimePass = (startTime, volScale, dur) => {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1150, startTime);
+      lp.Q.value = 1.2;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, startTime);
+      env.gain.linearRampToValueAtTime(0.20 * volScale, startTime + 0.14);
+      env.gain.setValueAtTime(0.18 * volScale, startTime + dur - 0.36);
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+      lp.connect(env);
+      env.connect(this.whistlePanner);
+
+      // Warm D-major 3-pipe vintage brass steam whistle chord
+      const pipes = [
+        { f: 293.66, type: 'triangle', gain: 0.48 },
+        { f: 369.99, type: 'triangle', gain: 0.38 },
+        { f: 440.00, type: 'sine',     gain: 0.30 },
+        { f: 587.33, type: 'sine',     gain: 0.12 },
+      ];
+      for (const p of pipes) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = p.type;
+        osc.frequency.setValueAtTime(p.f * 0.96, startTime);
+        osc.frequency.exponentialRampToValueAtTime(p.f, startTime + 0.12);
+        osc.frequency.linearRampToValueAtTime(p.f * 0.992, startTime + dur);
+        g.gain.value = p.gain;
+        osc.connect(g);
+        g.connect(lp);
+        osc.start(startTime);
+        osc.stop(startTime + dur + 0.06);
+      }
+
+      // Soft steam chiff breath
+      const steam = ctx.createBufferSource();
+      steam.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1450;
+      bp.Q.value = 2.4;
+      const sg = ctx.createGain();
+      sg.gain.value = 0.22 * volScale;
+      steam.connect(bp);
+      bp.connect(sg);
+      sg.connect(lp);
+      steam.start(startTime, Math.random() * 2.5, dur + 0.05);
+    };
+
+    // Primary whistle blow + subtle distant ocean horizon echo
+    triggerChimePass(now, 1.0, 1.45);
+    triggerChimePass(now + 0.72, 0.26, 1.35);
+
+    if (nearLighthouse) {
+      this.triggerLighthouseFoghorn(now + 1.85);
+      this.nextFoghornTime = Math.max(this.nextFoghornTime, now + 14.0);
+    }
+    if (nearStation) {
+      this.triggerStationWindChimes(now + 0.85, true);
+      this.nextChimeTime = Math.max(this.nextChimeTime, now + 4.0);
+    }
+  }
+
+  // Distant coastal seagull cry (1-2 gentle pitch-gliding cries)
+  triggerSeagullCall(startTime) {
+    const ctx = this.ctx;
+    if (!this.gullPanner) return;
+    const calls = Math.random() < 0.55 ? 2 : 1;
+    let offset = 0;
+
+    for (let i = 0; i < calls; i++) {
+      const t = startTime + offset;
+      const dur = 0.42 + Math.random() * 0.22;
+      const peakF = 1520 + Math.random() * 340;
+
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(peakF * 0.82, t);
+      osc.frequency.exponentialRampToValueAtTime(peakF, t + dur * 0.24);
+      osc.frequency.exponentialRampToValueAtTime(peakF * 0.56, t + dur);
+
+      const formant = ctx.createBiquadFilter();
+      formant.type = 'bandpass';
+      formant.frequency.setValueAtTime(peakF * 0.95, t);
+      formant.frequency.exponentialRampToValueAtTime(peakF * 0.65, t + dur);
+      formant.Q.value = 4.2;
+
+      const env = ctx.createGain();
+      const vol = 0.085 + Math.random() * 0.035;
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol, t + 0.04);
+      env.gain.setValueAtTime(vol * 0.82, t + dur * 0.48);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      osc.connect(formant);
+      formant.connect(env);
+      env.connect(this.gullPanner);
+      osc.start(t);
+      osc.stop(t + dur + 0.05);
+
+      offset += dur + 0.18 + Math.random() * 0.14;
+    }
   }
 
   // Deep warm maritime foghorn (detuned D2 + fifth harmonic + ocean air breath)

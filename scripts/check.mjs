@@ -106,8 +106,11 @@ const gullGlsl =
   carriageShText.match(/export const GULL_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
 assertSameSet(extractUniforms(gullGlsl), extractJsUniforms(landText, 'gullMat', 'THREE\\.ShaderMaterial'), 'gullMat');
 
-// 5. DOM ID parity across all src/ modules against index.html
+// 5. DOM ID parity & WCAG viewport zoom check against index.html
 const htmlText = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+if (/user-scalable\s*=\s*no/i.test(htmlText)) {
+  throw new Error('index.html must not set user-scalable=no (WCAG 1.4.4 pinch-zoom requirement)');
+}
 const htmlIds = new Set([...htmlText.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
 for (const file of jsFiles) {
   const code = fs.readFileSync(file, 'utf8');

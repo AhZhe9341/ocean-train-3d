@@ -226,3 +226,30 @@ export function createRoundedCushionGeo(w, h, len, r = 0.055) {
   geo.translate(0, 0, -len * 0.5);
   return geo;
 }
+
+const MATERIAL_TEX_KEYS = ['map', 'roughnessMap', 'bumpMap', 'normalMap', 'emissiveMap', 'aoMap', 'alphaMap'];
+
+export function disposeObject3D(root) {
+  if (!root) return;
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+
+  root.traverse((obj) => {
+    if (obj.geometry) geometries.add(obj.geometry);
+    if (obj.material) {
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of list) {
+        if (!mat) continue;
+        materials.add(mat);
+        for (const key of MATERIAL_TEX_KEYS) {
+          if (mat[key]) textures.add(mat[key]);
+        }
+      }
+    }
+  });
+
+  for (const geo of geometries) geo.dispose();
+  for (const tex of textures) tex.dispose();
+  for (const mat of materials) mat.dispose();
+}

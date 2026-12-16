@@ -50,14 +50,15 @@ export class CinematicPipeline {
     const hdrInfo = detectSafeHDRType(renderer);
     this.hdrType = hdrInfo.type;
     this.hdrLabel = hdrInfo.label;
+    this._rtW = rtW;
+    this._rtH = rtH;
 
-    // Primary HDR RenderTarget with DepthTexture
-    this.hdrRT = new THREE.WebGLRenderTarget(rtW, rtH, {
-      type: this.hdrType,
-      samples: 0,
-      depthTexture: new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType),
-    });
-    this.hdrRT.depthTexture.format = THREE.DepthFormat;
+    // Lazily allocated only when DoF [E] is activated (saves a full-screen 64-bit HalfFloat RT + DepthTexture during normal walking/sitting)
+    this.hdrRT = null;
+
+    this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(rtW, rtH, { type: this.hdrType }));
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(rtW, rtH);
 
     // Backdrop copy target for true screen-space micro-droplet window glass refraction
     this.backdropRT = new THREE.WebGLRenderTarget(rtW, rtH, {
@@ -67,16 +68,12 @@ export class CinematicPipeline {
     this.windowGlassMat.uniforms.uSceneTex.value = this.backdropRT.texture;
     this.windowGlassMat.uniforms.uResolution.value.set(rtW, rtH);
 
-    // Fullscreen copy pass (1 draw call to snapshot scene -> backdropRT before glass overlay)
+    // Fullscreen copy pass (bind composer writeBuffer texture upfront so USE_MAP compiles cleanly on frame 0)
     this.copyScene = new THREE.Scene();
     this.copyCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    this.copyMat = new THREE.MeshBasicMaterial({ map: this.hdrRT.texture, depthTest: false, depthWrite: false });
+    this.copyMat = new THREE.MeshBasicMaterial({ map: this.composer.writeBuffer.texture, depthTest: false, depthWrite: false });
     this.copyGeo = new THREE.PlaneGeometry(2, 2);
     this.copyScene.add(new THREE.Mesh(this.copyGeo, this.copyMat));
-
-    this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(rtW, rtH, { type: this.hdrType }));
-    this.composer.setPixelRatio(1);
-    this.composer.setSize(rtW, rtH);
 
     this.currentFocus = 68.0;
     this.targetFocus = 68.0;
@@ -87,8 +84,8 @@ export class CinematicPipeline {
     // Pass 1: Render main scene -> snapshot backdropRT -> overlay refractive glass + rays + dust -> Bokeh DoF
     this.bokehPass = new ShaderPass({
       uniforms: {
-        tDiffuse: { value: this.hdrRT.texture },
-        tDepth: { value: this.hdrRT.depthTexture },
+        tDiffuse: { value: null },
+        tDepth: { value: null },
         uResolution: { value: new THREE.Vector2(rtW, rtH) },
         uCameraNear: { value: camera.near },
         uCameraFar: { value: camera.far },
@@ -102,15 +99,13 @@ export class CinematicPipeline {
       `,
       fragmentShader: BOKEH_DOF_FRAG,
     }, 'tUnused');
-    // ShaderPass 会克隆 uniforms 并把渲染目标纹理置空，需在构造后手动绑定
     this.bokehPass.material.toneMapped = false;
-    this.bokehPass.uniforms.tDiffuse.value = this.hdrRT.texture;
-    this.bokehPass.uniforms.tDepth.value = this.hdrRT.depthTexture;
 
     const drawBokeh = this.bokehPass.render.bind(this.bokehPass);
     this.bokehPass.render = (r, writeBuffer, readBuffer) => {
       // Bypass fullscreen Bokeh copy whenever DoF aperture is inactive (standing/walking/sitting)
       const dofActive = this.currentAperture >= 0.00001;
+      if (dofActive) this.ensureHdrRT();
       const sceneTarget = dofActive ? this.hdrRT : writeBuffer;
 
       // 1a. Render opaque scene + water + sky + landmarks directly into active HDR target
@@ -216,12 +211,26 @@ export class CinematicPipeline {
     this.composer.render();
   }
 
+  ensureHdrRT() {
+    if (this.hdrRT) return;
+    this.hdrRT = new THREE.WebGLRenderTarget(this._rtW, this._rtH, {
+      type: this.hdrType,
+      samples: 0,
+      depthTexture: new THREE.DepthTexture(this._rtW, this._rtH, THREE.UnsignedIntType),
+    });
+    this.hdrRT.depthTexture.format = THREE.DepthFormat;
+    this.bokehPass.uniforms.tDiffuse.value = this.hdrRT.texture;
+    this.bokehPass.uniforms.tDepth.value = this.hdrRT.depthTexture;
+  }
+
   resize(width, height) {
     const pr = this.renderer.getPixelRatio();
     const rtW = Math.max(1, Math.floor(width * pr * this.quality.scale));
     const rtH = Math.max(1, Math.floor(height * pr * this.quality.scale));
+    this._rtW = rtW;
+    this._rtH = rtH;
 
-    this.hdrRT.setSize(rtW, rtH);
+    if (this.hdrRT) this.hdrRT.setSize(rtW, rtH);
     this.backdropRT.setSize(rtW, rtH);
     this.windowGlassMat.uniforms.uResolution.value.set(rtW, rtH);
     this.composer.setSize(rtW, rtH);
@@ -230,7 +239,10 @@ export class CinematicPipeline {
   }
 
   dispose() {
-    this.hdrRT.dispose();
+    if (this.hdrRT) {
+      this.hdrRT.depthTexture?.dispose();
+      this.hdrRT.dispose();
+    }
     this.backdropRT.dispose();
     this.copyGeo.dispose();
     this.copyMat.dispose();
