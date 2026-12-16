@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
-import { LIGHTHOUSE_BEAM_FRAG } from '../shaders/carriage.js';
+import { LIGHTHOUSE_BEAM_FRAG, GULL_VERT, GULL_FRAG } from '../shaders/carriage.js';
 import {
   pushGeo,
   pushBox,
@@ -26,6 +26,7 @@ export class SeaLandmarks {
       emissiveIntensity: 2.6,
       roughness: 0.2,
     });
+    this.stationGlowMat = warmGlowMat.clone();
     const greenSigMat = new THREE.MeshStandardMaterial({
       color: '#a8ffcf',
       emissive: new THREE.Color('#34d399'),
@@ -192,15 +193,15 @@ export class SeaLandmarks {
     this.lighthouseGroup.add(this.lighthouseBeacon);
     this.group.add(this.lighthouseGroup);
 
-    // 3. Detailed Floating Wooden Sea Station (on Left Side x = -28m)
+    // 3. Detailed Floating Wooden Sea Station (on Left Side beside the utility pole corridor)
     this.stationGroup = new THREE.Group();
-    this.stationGroup.position.set(-28.0, 0.0, -240.0);
+    this.stationGroup.position.set(CONFIG.landmarks.stationX, 0.0, -240.0);
     const stWood = [], stDark = [], stIron = [], stGlow = [], stSign = [];
 
-    // Cross-braced sea pilings driven into water
+    // Cross-braced sea pilings driven deep into seabed
     for (const px of [-3.4, -1.1, 1.1, 3.4]) {
       for (const pz of [-6.0, -2.0, 2.0, 6.0]) {
-        pushCyl(stDark, 0.16, 0.20, 3.2, 8, px, 0.2, pz);
+        pushCyl(stDark, 0.16, 0.20, 4.0, 8, px, -0.2, pz);
       }
     }
     // Timber plank platform & water-entry steps
@@ -243,13 +244,81 @@ export class SeaLandmarks {
       [stWood, weatheredWoodMat],
       [stDark, darkWoodMat],
       [stIron, ironMat],
-      [stGlow, warmGlowMat],
+      [stGlow, this.stationGlowMat],
       [stSign, whiteTowerMat],
     ]) {
       const mesh = createMergedMesh(b, m);
       if (mesh) this.stationGroup.add(mesh);
     }
     this.group.add(this.stationGroup);
+
+    // 4. Distant Circling Seagull Silhouettes (8 gulls in 1 InstancedMesh = 1 Draw Call, hidden at night)
+    this._gullDummy = new THREE.Object3D();
+    this._gullSpecs = [
+      // 5 gulls circling smoothly around the coastal lighthouse reef
+      { anchor: 'lighthouse', radiusX: 18.0, radiusZ: 22.0, baseY: 22.5, bobAmp: 1.6, speed: 0.28, phase: 0.2, scale: 1.05 },
+      { anchor: 'lighthouse', radiusX: 25.0, radiusZ: 19.0, baseY: 26.0, bobAmp: 1.8, speed: 0.23, phase: 1.7, scale: 0.95 },
+      { anchor: 'lighthouse', radiusX: 15.0, radiusZ: 26.0, baseY: 19.0, bobAmp: 1.3, speed: 0.31, phase: 3.1, scale: 0.90 },
+      { anchor: 'lighthouse', radiusX: 29.0, radiusZ: 24.0, baseY: 29.5, bobAmp: 2.1, speed: 0.20, phase: 4.5, scale: 1.12 },
+      { anchor: 'lighthouse', radiusX: 21.0, radiusZ: 16.0, baseY: 16.5, bobAmp: 1.1, speed: 0.34, phase: 5.4, scale: 0.86 },
+      // 3 mid-sea gulls gliding gently off the right panoramic horizon
+      { anchor: 'horizon', cx: 34.0, cz: -14.0, radiusX: 11.0, radiusZ: 24.0, baseY: 11.2, bobAmp: 1.4, speed: 0.22, phase: 0.9, scale: 0.92 },
+      { anchor: 'horizon', cx: 44.0, cz: -28.0, radiusX: 14.0, radiusZ: 28.0, baseY: 14.5, bobAmp: 1.6, speed: 0.19, phase: 2.8, scale: 1.00 },
+      { anchor: 'horizon', cx: 28.0, cz:  10.0, radiusX:  9.5, radiusZ: 19.0, baseY:  8.8, bobAmp: 1.1, speed: 0.26, phase: 4.9, scale: 0.84 },
+    ];
+    this.buildSeagulls();
+  }
+
+  buildSeagulls() {
+    // Graceful 10-triangle swept gull silhouette (local +Z = forward, ±X = wingspan)
+    const verts = new Float32Array([
+      // Slender body diamond (2 triangles)
+      0.00, 0.02,  0.34,  -0.06, 0.00,  0.04,   0.06, 0.00,  0.04,
+      0.00, 0.01, -0.32,   0.06, 0.00,  0.04,  -0.06, 0.00,  0.04,
+      // Right inner wing (2 triangles)
+      0.05, 0.01,  0.10,   0.38, 0.04,  0.06,   0.05, 0.00, -0.10,
+      0.38, 0.04,  0.06,   0.38, 0.02, -0.07,   0.05, 0.00, -0.10,
+      // Right outer wing tapering back (2 triangles)
+      0.38, 0.04,  0.06,   0.80, 0.00, -0.14,   0.38, 0.02, -0.07,
+      0.80, 0.00, -0.14,   0.74, 0.00, -0.20,   0.38, 0.02, -0.07,
+      // Left inner wing (2 triangles)
+     -0.05, 0.01,  0.10,  -0.05, 0.00, -0.10,  -0.38, 0.04,  0.06,
+     -0.38, 0.04,  0.06,  -0.05, 0.00, -0.10,  -0.38, 0.02, -0.07,
+      // Left outer wing tapering back (2 triangles)
+     -0.38, 0.04,  0.06,  -0.38, 0.02, -0.07,  -0.80, 0.00, -0.14,
+     -0.80, 0.00, -0.14,  -0.38, 0.02, -0.07,  -0.74, 0.00, -0.20,
+    ]);
+    const gullGeo = new THREE.BufferGeometry();
+    gullGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+
+    const count = this._gullSpecs.length;
+    const phases = new Float32Array(count);
+    const flapSpeeds = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      phases[i] = this._gullSpecs[i].phase * 1.3;
+      flapSpeeds[i] = 4.6 + (i % 3) * 0.55;
+    }
+    gullGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
+    gullGeo.setAttribute('aFlapSpeed', new THREE.InstancedBufferAttribute(flapSpeeds, 1));
+
+    this.gullMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uSunColor: { value: new THREE.Color('#ffaa66') },
+        uSkyHorizonColor: { value: new THREE.Color('#e88a68') },
+        uOpacity: { value: 0.92 },
+      },
+      vertexShader: GULL_VERT,
+      fragmentShader: GULL_FRAG,
+    });
+
+    this.gullsMesh = new THREE.InstancedMesh(gullGeo, this.gullMat, count);
+    this.gullsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.gullsMesh.frustumCulled = false;
+    this.group.add(this.gullsMesh);
   }
 
   setPoleShadowEnabled(enabled) {
@@ -260,7 +329,7 @@ export class SeaLandmarks {
     }
   }
 
-  update(elapsed, distance, timeOfDay) {
+  update(elapsed, distance, timeOfDay, sunColor = null, horizonColor = null, atStation = false) {
     // Seamless modular scroll along +Z matching uDistance
     this.poleCorridor.position.z = distance % CONFIG.landmarks.poleSpacing;
 
@@ -271,5 +340,47 @@ export class SeaLandmarks {
 
     const stSpan = CONFIG.landmarks.stationSpan;
     this.stationGroup.position.z = ((distance + 440.0) % stSpan) + CONFIG.landmarks.stationMinZ;
+
+    // Floating sea station eaves lanterns glow softly warmer when the train docks alongside
+    const baseEmissive = THREE.MathUtils.lerp(2.1, 3.0, THREE.MathUtils.smoothstep(timeOfDay, 0.20, 0.80));
+    const dockBoost = atStation ? (0.75 + 0.28 * Math.sin(elapsed * 2.2)) : 0.0;
+    this.stationGlowMat.emissiveIntensity = baseEmissive + dockBoost;
+
+    // Distant seagulls soar during sunset & twilight and roost out of sight in deep night
+    const gullVis = 1.0 - THREE.MathUtils.smoothstep(timeOfDay, 0.52, 0.72);
+    this.gullsMesh.visible = gullVis > 0.02;
+    if (this.gullsMesh.visible) {
+      this.gullMat.uniforms.uTime.value = elapsed;
+      this.gullMat.uniforms.uOpacity.value = gullVis * 0.92;
+      if (sunColor) this.gullMat.uniforms.uSunColor.value.copy(sunColor);
+      if (horizonColor) this.gullMat.uniforms.uSkyHorizonColor.value.copy(horizonColor);
+
+      const lhX = this.lighthouseGroup.position.x;
+      const lhZ = this.lighthouseGroup.position.z;
+      const dummy = this._gullDummy;
+
+      for (let i = 0; i < this._gullSpecs.length; i++) {
+        const g = this._gullSpecs[i];
+        const ang = elapsed * g.speed + g.phase;
+        const cx = g.anchor === 'lighthouse' ? lhX : g.cx;
+        const cz = g.anchor === 'lighthouse' ? lhZ : g.cz;
+
+        const x = cx + Math.cos(ang) * g.radiusX;
+        const z = cz + Math.sin(ang) * g.radiusZ;
+        const y = g.baseY + Math.sin(ang * 2.0 + g.phase) * g.bobAmp;
+
+        // Tangent velocity for heading yaw + gentle inward banking roll
+        const vx = -Math.sin(ang) * g.radiusX;
+        const vz =  Math.cos(ang) * g.radiusZ;
+        const yaw = Math.atan2(vx, vz);
+
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0, yaw, 0.22);
+        dummy.scale.setScalar(g.scale);
+        dummy.updateMatrix();
+        this.gullsMesh.setMatrixAt(i, dummy.matrix);
+      }
+      this.gullsMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }

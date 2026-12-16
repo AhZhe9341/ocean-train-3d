@@ -63,6 +63,7 @@ export const CONFIG = {
     leftPoleX: -5.4,
     lighthouseSpan: 760.0,
     lighthouseMinZ: -380.0,
+    stationX: -14.0,
     stationSpan: 640.0,
     stationMinZ: -320.0,
   },

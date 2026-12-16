@@ -169,8 +169,10 @@ export class SpatialAudioEngine {
 
         const stDistZ = Math.abs(landmarkPos.stationZ - camZ);
         if (stDistZ < 95.0 && now >= this.nextChimeTime) {
-          this.triggerStationWindChimes(now);
-          this.nextChimeTime = now + 3.2 + Math.random() * 2.8;
+          this.triggerStationWindChimes(now, !!landmarkPos.atStation);
+          this.nextChimeTime = landmarkPos.atStation
+            ? (now + 1.9 + Math.random() * 1.9)
+            : (now + 3.2 + Math.random() * 2.8);
         }
       }
     }
@@ -440,13 +442,83 @@ export class SpatialAudioEngine {
     breath.start(startTime, Math.random() * 2.0, 3.9);
   }
 
+  // Pneumatic air-brake release hiss + soft bogie settle thump when coming to a halt
+  playBrakeRelease(atStation = false) {
+    if (!this.isStarted || !this.ctx || this.isMuted || !this.noiseBuffer || !this.railPanner) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(1900, now);
+    hp.frequency.exponentialRampToValueAtTime(820, now + 0.95);
+    hp.Q.value = 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+
+    hiss.connect(hp);
+    hp.connect(gain);
+    gain.connect(this.railPanner);
+    hiss.start(now, Math.random() * 3.0, 1.15);
+
+    // Gentle carriage suspension settle thump
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(72, now + 0.08);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.34);
+    tGain.gain.setValueAtTime(0.0001, now + 0.08);
+    tGain.gain.linearRampToValueAtTime(0.22, now + 0.11);
+    tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    thump.connect(tGain);
+    tGain.connect(this.railPanner);
+    thump.start(now + 0.08);
+    thump.stop(now + 0.42);
+
+    // If docked beside the floating sea station, answer with a warm welcoming chime phrase
+    if (atStation) {
+      this.triggerStationWindChimes(now + 0.55, true);
+      this.nextChimeTime = now + 2.8;
+    }
+  }
+
+  // Soft nostalgic distant brass departure bell from the floating sea station
+  playStationDepartureBell() {
+    if (!this.isStarted || !this.ctx || this.isMuted || !this.stationPanner) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const strikeOffsets = [0.0, 0.52];
+    for (const off of strikeOffsets) {
+      const t = now + off;
+      const f = 587.33; // D5 vintage station bell
+      for (const [mult, amp, decay] of [[1.0, 0.14, 1.65], [2.01, 0.06, 0.95], [3.04, 0.03, 0.50]]) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f * mult, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(amp, t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+        osc.connect(g);
+        g.connect(this.stationPanner);
+        osc.start(t);
+        osc.stop(t + decay + 0.05);
+      }
+    }
+  }
+
   // Delicate Japanese sea-station glass/brass wind chimes (pentatonic cluster)
-  triggerStationWindChimes(startTime) {
+  triggerStationWindChimes(startTime, warmCluster = false) {
     const ctx = this.ctx;
     if (!this.stationPanner) return;
 
     const pentatonic = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
-    const noteCount = 2 + Math.floor(Math.random() * 2);
+    const noteCount = (warmCluster ? 3 : 2) + Math.floor(Math.random() * 2);
     let offset = 0;
 
     for (let i = 0; i < noteCount; i++) {

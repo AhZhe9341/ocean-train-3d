@@ -103,6 +103,7 @@ export class CinematicPipeline {
       fragmentShader: BOKEH_DOF_FRAG,
     }, 'tUnused');
     // ShaderPass 会克隆 uniforms 并把渲染目标纹理置空，需在构造后手动绑定
+    this.bokehPass.material.toneMapped = false;
     this.bokehPass.uniforms.tDiffuse.value = this.hdrRT.texture;
     this.bokehPass.uniforms.tDepth.value = this.hdrRT.depthTexture;
 
@@ -168,6 +169,7 @@ export class CinematicPipeline {
       `,
       fragmentShader: TONEMAP_FILM_FRAG,
     });
+    this.filmPass.material.toneMapped = false;
     this.composer.addPass(this.filmPass);
 
     this.fxaaPass = new ShaderPass(FXAAShader);

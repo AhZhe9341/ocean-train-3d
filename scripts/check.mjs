@@ -42,8 +42,9 @@ for (const file of jsFiles) {
   }
 }
 
-// 3. GLSL NaN-safe pow() check across all shaders
+// 3. GLSL NaN-safe pow() & Three.js reserved chunk symbol collision check
 const shaderDir = path.join(srcDir, 'shaders');
+const reservedGlslDefs = /\bvec[34]\s+(?:RRTAndODTFit|ACESFilmicToneMapping|LinearTosRGB|sRGBToLinear)\s*\(/;
 for (const name of fs.readdirSync(shaderDir)) {
   if (!name.endsWith('.js')) continue;
   const full = path.join(shaderDir, name);
@@ -52,15 +53,20 @@ for (const name of fs.readdirSync(shaderDir)) {
     if (/\bpow\s*\(/.test(line) && !line.includes('Math.pow') && !line.includes('pow(max(')) {
       throw new Error(`Unsafe GLSL pow() in src/shaders/${name}:${idx + 1}: ${line.trim()}`);
     }
+    if (reservedGlslDefs.test(line)) {
+      throw new Error(`Three.js reserved GLSL function redefinition in src/shaders/${name}:${idx + 1}: ${line.trim()}`);
+    }
   });
 }
 
-// 4. Water, Sky & ToneMapFilm shader uniform parity
+// 4. Water, Sky, ToneMapFilm & Gull shader uniform parity
 const appText = fs.readFileSync(path.join(srcDir, 'app', 'OceanTrainApp.js'), 'utf8');
 const pipeText = fs.readFileSync(path.join(srcDir, 'render', 'CinematicPipeline.js'), 'utf8');
+const landText = fs.readFileSync(path.join(srcDir, 'scene', 'SeaLandmarks.js'), 'utf8');
 const oceanText = fs.readFileSync(path.join(shaderDir, 'ocean.js'), 'utf8');
 const skyText = fs.readFileSync(path.join(shaderDir, 'sky.js'), 'utf8');
 const postText = fs.readFileSync(path.join(shaderDir, 'post.js'), 'utf8');
+const carriageShText = fs.readFileSync(path.join(shaderDir, 'carriage.js'), 'utf8');
 
 function extractUniforms(glsl) {
   return new Set([...glsl.matchAll(/uniform\s+\w+\s+(\w+)\s*;/g)].map((m) => m[1]));
@@ -91,12 +97,25 @@ assertSameSet(extractUniforms(skyGlsl), extractJsUniforms(appText, 'skyMat', 'TH
 
 const filmGlsl = postText.match(/export const TONEMAP_FILM_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
 assertSameSet(extractUniforms(filmGlsl), extractJsUniforms(pipeText, 'filmPass', 'ShaderPass'), 'filmPass');
+if (!pipeText.includes('this.filmPass.material.toneMapped = false')) {
+  throw new Error('CinematicPipeline.js must set filmPass.material.toneMapped = false when rendering directly to screen');
+}
 
-// 5. DOM ID parity between index.html and OceanTrainApp.js
+const gullGlsl =
+  carriageShText.match(/export const GULL_VERT = \/\* glsl \*\/ `([\s\S]*?)`;/)[1] +
+  carriageShText.match(/export const GULL_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
+assertSameSet(extractUniforms(gullGlsl), extractJsUniforms(landText, 'gullMat', 'THREE\\.ShaderMaterial'), 'gullMat');
+
+// 5. DOM ID parity across all src/ modules against index.html
 const htmlText = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const htmlIds = new Set([...htmlText.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
-for (const m of appText.matchAll(/(?:getElementById|\$)\(\s*'([^']+)'\s*\)/g)) {
-  if (!htmlIds.has(m[1])) throw new Error(`DOM ID "${m[1]}" referenced in OceanTrainApp.js is missing in index.html`);
+for (const file of jsFiles) {
+  const code = fs.readFileSync(file, 'utf8');
+  for (const m of code.matchAll(/(?:getElementById|\$)\(\s*'([^']+)'\s*\)/g)) {
+    if (!htmlIds.has(m[1])) {
+      throw new Error(`DOM ID "${m[1]}" referenced in ${path.relative(root, file)} is missing in index.html`);
+    }
+  }
 }
 
 console.log(`check OK: ${jsFiles.length} JS modules, GLSL NaN-safety, shader uniforms, and DOM IDs verified.`);

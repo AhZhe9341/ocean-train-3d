@@ -85,14 +85,14 @@ export const TONEMAP_FILM_FRAG = /* glsl */ `
     return clamp(c, vec3(0.0), vec3(24.0));
   }
 
-  vec3 RRTAndODTFit(vec3 v) {
+  vec3 filmRRTAndODTFit(vec3 v) {
     vec3 a = v * (v + 0.0245786) - 0.000090537;
     vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
     return a / b;
   }
 
-  // Exact Three.js Stephen Hill ACESFilmic fit
-  vec3 ACESFilmicToneMapping(vec3 color) {
+  // Exact Three.js Stephen Hill ACESFilmic fit (uniquely named to avoid built-in tonemapping_pars_fragment collision)
+  vec3 filmACESFilmic(vec3 color) {
     const mat3 ACESInputMat = mat3(
       vec3(0.59719, 0.07600, 0.02840),
       vec3(0.35458, 0.90834, 0.13383),
@@ -105,12 +105,12 @@ export const TONEMAP_FILM_FRAG = /* glsl */ `
     );
     color *= uExposure / 0.6;
     color = ACESInputMat * color;
-    color = RRTAndODTFit(color);
+    color = filmRRTAndODTFit(color);
     color = ACESOutputMat * color;
     return clamp(color, 0.0, 1.0);
   }
 
-  vec3 linearToSRGB(vec3 c) {
+  vec3 filmLinearToSRGB(vec3 c) {
     return mix(
       c * 12.92,
       pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) * 1.055 - 0.055,
@@ -132,7 +132,7 @@ export const TONEMAP_FILM_FRAG = /* glsl */ `
     float r = texture2D(tDiffuse, clamp(vUv + caOffset, 0.001, 0.999)).r;
     float g = texture2D(tDiffuse, vUv).g;
     float b = texture2D(tDiffuse, clamp(vUv - caOffset, 0.001, 0.999)).b;
-    vec3 col = linearToSRGB(ACESFilmicToneMapping(sanitizeHDR(vec3(r, g, b))));
+    vec3 col = filmLinearToSRGB(filmACESFilmic(sanitizeHDR(vec3(r, g, b))));
 
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
     float grain = (hash12(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 2.0;

@@ -242,3 +242,52 @@ export const DUST_FRAG = /* glsl */ `
     gl_FragColor = vec4(clamp(uSunColor * 1.8, vec3(0.0), vec3(12.0)), clamp(softDisk * vAlpha * 0.68 * uSunIntensity, 0.0, 1.0));
   }
 `;
+
+// --- 1.6b Distant Instanced Seagull Silhouettes (GPU Wing Flap + Glide Envelope + Horizon Haze) ---
+export const GULL_VERT = /* glsl */ `
+  uniform float uTime;
+
+  attribute float aPhase;
+  attribute float aFlapSpeed;
+
+  varying vec3 vWorldPos;
+  varying float vWingSpan;
+
+  void main() {
+    vec3 pos = position;
+    float wingDist = abs(pos.x);
+    vWingSpan = wingDist;
+
+    // Alternate gently between serene soaring glides and relaxed wingbeats
+    float glideEnv = 0.25 + 0.75 * smoothstep(-0.25, 0.45, sin(uTime * 0.42 + aPhase * 1.7));
+    float flap = sin(uTime * aFlapSpeed + aPhase);
+    float tipLag = sin(uTime * aFlapSpeed + aPhase - wingDist * 1.15);
+
+    pos.y += (wingDist * 0.24 * flap + wingDist * wingDist * 0.26 * tipLag) * glideEnv + wingDist * 0.09;
+
+    vec4 worldPos = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+    vWorldPos = worldPos.xyz;
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+export const GULL_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyHorizonColor;
+  uniform float uOpacity;
+
+  varying vec3 vWorldPos;
+  varying float vWingSpan;
+
+  void main() {
+    float dist = length(cameraPosition - vWorldPos);
+    // Warm sunlit silhouette with soft golden edge catch along wingtips
+    vec3 bodyCol = mix(vec3(0.09, 0.08, 0.11), uSkyHorizonColor * 0.36, 0.45);
+    vec3 rimCol = mix(bodyCol, uSunColor * 0.85, smoothstep(0.25, 0.80, vWingSpan) * 0.42);
+    float haze = 1.0 - exp(-dist * 0.0055);
+    vec3 finalCol = mix(rimCol, uSkyHorizonColor, clamp(haze * 0.72, 0.0, 0.82));
+    gl_FragColor = vec4(clamp(finalCol, vec3(0.0), vec3(12.0)), clamp(uOpacity, 0.0, 1.0));
+  }
+`;

@@ -11,6 +11,7 @@ import {
 } from '../render/CinematicPipeline.js';
 import { FirstPersonController } from '../controls/FirstPersonController.js';
 import { SpatialAudioEngine } from '../audio/SpatialAudioEngine.js';
+import { HUDController } from '../ui/HUDController.js';
 
 export class OceanTrainApp {
   constructor(container) {
@@ -52,30 +53,21 @@ export class OceanTrainApp {
     this._shadowNeedsInit = true;
     this._poleShadowActive = false;
     this._lastShadowLightDir = new THREE.Vector3();
-    this._landmarkAudioPos = { lighthouseX: 74.0, lighthouseZ: -140.0, stationX: -28.0, stationZ: -240.0 };
+    this._landmarkAudioPos = { lighthouseX: 74.0, lighthouseZ: -140.0, stationX: CONFIG.landmarks.stationX, stationZ: -240.0, atStation: false };
     this.autoTimeFlow = true;
 
     this.speedIndex = 0;
     this.currentSpeed = CONFIG.speeds[0].mps;
     this.targetSpeed = CONFIG.speeds[0].mps;
     this.distance = 0.0;
+    this._wasMoving = true;
+    this._dockedAtStation = false;
 
     this.isMuted = false;
-    this.showTelemetry = false;
-    this.photoMode = false;
     this.lastPhaseIndex = -1;
-    this._lastHintText = null;
-    this._lastStatusText = '';
     this._rafId = 0;
     this._isPageHidden = false;
     this._lockHintUntil = 0;
-    this.fpsFrames = 0;
-    this.lastFpsUpdate = performance.now();
-    this._lastFrameTime = performance.now();
-    this._frameMsBuf = new Float32Array(120);
-    this._frameMsSorted = new Float32Array(120);
-    this._frameMsCursor = 0;
-    this._frameMsCount = 0;
     this._prevClearColor = new THREE.Color();
 
     this._sunDir = new THREE.Vector3();
@@ -202,7 +194,7 @@ export class OceanTrainApp {
         uSceneDepthMap: { value: this.refractionRT.depthTexture },
         uEnvMap: { value: this.envCubeRT.texture },
         uLighthousePos: { value: new THREE.Vector2(74.0, -140.0) },
-        uStationPos: { value: new THREE.Vector2(-28.0, -240.0) },
+        uStationPos: { value: new THREE.Vector2(CONFIG.landmarks.stationX, -240.0) },
         uPoleOffsetZ: { value: 0.0 },
       },
       vertexShader: WATER_VERT,
@@ -254,15 +246,20 @@ export class OceanTrainApp {
     );
     this.fpsController = new FirstPersonController(this.camera, this.renderer.domElement);
     this.audioEngine = new SpatialAudioEngine();
+    this.hud = new HUDController({
+      hdrLabel: this.pipeline.hdrLabel,
+      gpuName: this.gpuName,
+      planarRefLabel: this.planarRefLabel,
+      qualityLabel: this.quality.label,
+    });
     this.fpsController.onFootstep = (onDeck) => this.audioEngine.playFootstep(onDeck);
-    this.fpsController.onStateChange = () => this.updateHUDButtons();
-    this.fpsController.isInputBlocked = () => this.isOverlayActive();
+    this.fpsController.onStateChange = () => this.syncHUD();
+    this.fpsController.isInputBlocked = () => this.hud.isOverlayActive();
 
     this.syncTimeOfDayLighting(0);
     this.updateEnvironmentReflection();
 
-    this.setupUI();
-    this.bindEvents();
+    this.bindUIAndSystemEvents();
     this.animate();
   }
 
@@ -314,17 +311,33 @@ export class OceanTrainApp {
     }
   }
 
+  syncHUD() {
+    this.hud.syncButtons({
+      timeOfDay: this.timeOfDay,
+      isWindowGaze: this.fpsController.isWindowGaze,
+      isSitting: this.fpsController.isSitting,
+      speedIndex: this.speedIndex,
+      autoTimeFlow: this.autoTimeFlow,
+      isMuted: this.isMuted,
+      quality: this.quality,
+    });
+  }
+
   setTimePreset(val) {
     this.timeOfDay = val;
     this.syncTimeOfDayLighting(this.clock.getElapsedTime());
     this.updateEnvironmentReflection();
-    this.updateHUDButtons();
+    this.syncHUD();
   }
 
   cycleSpeed(step = 1) {
+    const prevTarget = this.targetSpeed;
     this.speedIndex = (this.speedIndex + step + CONFIG.speeds.length) % CONFIG.speeds.length;
     this.targetSpeed = CONFIG.speeds[this.speedIndex].mps;
-    this.updateHUDButtons();
+    if (prevTarget === 0 && this.targetSpeed > 0 && this._dockedAtStation) {
+      this.audioEngine.playStationDepartureBell();
+    }
+    this.syncHUD();
   }
 
   toggleQuality() {
@@ -349,58 +362,15 @@ export class OceanTrainApp {
     this.renderer.shadowMap.needsUpdate = true;
 
     this.handleResize();
-    this.updateHUDButtons();
-  }
-
-  isOverlayActive() {
-    return !!(this.elOverlay && this.elOverlay.isConnected && this.elOverlay.dataset.entered !== '1');
-  }
-
-  togglePhotoMode() {
-    this.photoMode = !this.photoMode;
-    for (const id of ['hud-bar', 'gaze-hint', 'telemetry-panel', 'touch-pad']) {
-      const el = document.getElementById(id);
-      if (el) el.classList.toggle('photo-hidden', this.photoMode);
-    }
-    this.updateHUDButtons();
+    this.syncHUD();
   }
 
   toggleAudio() {
     this.isMuted = this.audioEngine.toggleMute();
-    if (!this.isMuted && !this.elOverlay.isConnected) {
+    if (!this.isMuted && this.hud.isOverlayRemoved()) {
       this.audioEngine.initAndStart().catch((err) => console.warn('Audio toggle skipped:', err));
     }
-    this.updateHUDButtons();
-  }
-
-  toggleTelemetry() {
-    this.showTelemetry = !this.showTelemetry;
-    this.elTelemetry.classList.toggle('hidden', !this.showTelemetry);
-    this.updateHUDButtons();
-  }
-
-  setBtnActive(btn, isActive) {
-    btn.classList.toggle('active', isActive);
-    btn.setAttribute('aria-pressed', String(isActive));
-  }
-
-  updateHUDButtons() {
-    const f = this.fpsController;
-    this.setBtnActive(this.btnSunset, this.timeOfDay < 0.35);
-    this.setBtnActive(this.btnTwilight, this.timeOfDay >= 0.35 && this.timeOfDay < 0.72);
-    this.setBtnActive(this.btnMoonlit, this.timeOfDay >= 0.72);
-    this.setBtnActive(this.btnGaze, f.isWindowGaze);
-    this.setBtnActive(this.btnSit, f.isSitting);
-    const sp = CONFIG.speeds[this.speedIndex];
-    this.btnSpeed.textContent = `[Q/R] ${sp.label}`;
-    this.setBtnActive(this.btnSpeed, sp.mps > 0);
-    this.setBtnActive(this.btnFlow, this.autoTimeFlow);
-    this.setBtnActive(this.btnMute, !this.isMuted);
-    this.btnMute.textContent = this.isMuted ? '[M] 已静音' : '[M] 空间声场';
-    this.btnQuality.textContent = `[G] ${this.quality.shortLabel}`;
-    this.setBtnActive(this.btnPhoto, this.photoMode);
-    this.setBtnActive(this.btnPerf, this.showTelemetry);
-    this.elTelQuality.textContent = this.quality.label;
+    this.syncHUD();
   }
 
   syncTimeOfDayLighting(elapsed) {
@@ -459,92 +429,36 @@ export class OceanTrainApp {
     return this._lightingOut;
   }
 
-  setupUI() {
-    const $ = (id) => document.getElementById(id);
-    this.elOverlay = $('entry-overlay');
-    this.elEntryBtn = $('entry-btn');
-    this.elGazeHint = $('gaze-hint');
-    this.elGazeHintText = $('gaze-hint-pill');
-    this.elStatus = $('hud-status');
-    this.elTelemetry = $('telemetry-panel');
-    this.elTelHealth = $('tel-health');
-    this.elTelFps = $('tel-fps');
-    this.elTelP95 = $('tel-p95');
-    this.elTelCalls = $('tel-calls');
-    this.elTelTris = $('tel-tris');
-    this.elTelSpeed = $('tel-speed');
-    this.elTelZone = $('tel-zone');
-    this.elTelQuality = $('tel-quality');
-    this.elTelRef = $('tel-ref');
-    this.elTelHdr = $('tel-hdr');
-    this.elTelHdr.textContent = this.pipeline.hdrLabel;
-    $('tel-gpu').textContent = this.gpuName;
-    this.elTelRef.textContent = this.planarRefLabel;
-
-    this.btnSunset = $('btn-sunset');
-    this.btnTwilight = $('btn-twilight');
-    this.btnMoonlit = $('btn-moonlit');
-    this.btnGaze = $('btn-gaze');
-    this.btnSit = $('btn-sit');
-    this.btnSpeed = $('btn-speed');
-    this.btnFlow = $('btn-flow');
-    this.btnMute = $('btn-mute');
-    this.btnQuality = $('btn-quality');
-    this.btnPhoto = $('btn-photo');
-    this.btnPerf = $('btn-perf');
-
-    const enterCarriage = async () => {
-      if (!this.elOverlay || this.elOverlay.dataset.entered === '1') return;
-      this.elOverlay.dataset.entered = '1';
-      this.fpsController.requestLock();
-      this.elOverlay.style.opacity = '0';
-      setTimeout(() => this.elOverlay.remove(), 850);
-      try {
-        await this.audioEngine.initAndStart();
-      } catch (err) {
-        console.warn('Audio initialization skipped:', err);
-      }
-    };
-    this.elOverlay.addEventListener('click', enterCarriage);
-    this.elEntryBtn.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        enterCarriage();
-      }
-    });
-
-    this.btnSunset.addEventListener('click', () => this.setTimePreset(CONFIG.timePresets.sunset));
-    this.btnTwilight.addEventListener('click', () => this.setTimePreset(CONFIG.timePresets.twilight));
-    this.btnMoonlit.addEventListener('click', () => this.setTimePreset(CONFIG.timePresets.moonlit));
-    this.btnGaze.addEventListener('click', () => this.fpsController.toggleWindowGaze());
-    this.btnSit.addEventListener('click', () => this.fpsController.toggleSit());
-    this.btnSpeed.addEventListener('click', () => this.cycleSpeed(1));
-    this.btnFlow.addEventListener('click', () => { this.autoTimeFlow = !this.autoTimeFlow; this.updateHUDButtons(); });
-    this.btnMute.addEventListener('click', () => this.toggleAudio());
-    this.btnQuality.addEventListener('click', () => this.toggleQuality());
-    this.btnPhoto.addEventListener('click', () => this.togglePhotoMode());
-    this.btnPerf.addEventListener('click', () => this.toggleTelemetry());
-    this.updateHUDButtons();
-  }
-
-  bindEvents() {
-    window.addEventListener('keydown', (e) => {
-      if (e.repeat || this.isOverlayActive()) return;
-      if (e.code === 'Digit1') this.setTimePreset(CONFIG.timePresets.sunset);
-      else if (e.code === 'Digit2') this.setTimePreset(CONFIG.timePresets.twilight);
-      else if (e.code === 'Digit3') this.setTimePreset(CONFIG.timePresets.moonlit);
-      else if (e.code === 'KeyQ') this.cycleSpeed(1);
-      else if (e.code === 'KeyR') this.cycleSpeed(-1);
-      else if (e.code === 'KeyG') this.toggleQuality();
-      else if (e.code === 'KeyM') this.toggleAudio();
-      else if (e.code === 'KeyH') this.togglePhotoMode();
-      else if (e.code === 'KeyP') this.toggleTelemetry();
-      else if (e.code === 'Space') {
-        e.preventDefault();
+  bindUIAndSystemEvents() {
+    this.hud.bindActions({
+      onEnter: async () => {
+        this.fpsController.requestLock();
+        try {
+          await this.audioEngine.initAndStart();
+        } catch (err) {
+          console.warn('Audio initialization skipped:', err);
+        }
+      },
+      onTimePreset: (val) => this.setTimePreset(val),
+      onToggleGaze: () => this.fpsController.toggleWindowGaze(),
+      onToggleSit: () => this.fpsController.toggleSit(),
+      onCycleSpeed: (step) => this.cycleSpeed(step),
+      onToggleFlow: () => {
         this.autoTimeFlow = !this.autoTimeFlow;
-        this.updateHUDButtons();
-      }
+        this.syncHUD();
+      },
+      onToggleAudio: () => this.toggleAudio(),
+      onToggleQuality: () => this.toggleQuality(),
+      onTogglePhoto: () => {
+        this.hud.togglePhotoMode();
+        this.syncHUD();
+      },
+      onToggleTelemetry: () => {
+        this.hud.toggleTelemetry();
+        this.syncHUD();
+      },
     });
+    this.syncHUD();
 
     document.addEventListener('visibilitychange', () => {
       this._isPageHidden = document.hidden;
@@ -557,35 +471,25 @@ export class OceanTrainApp {
       } else {
         this.audioEngine.resume();
         this.clock.getDelta();
-        this._lastFrameTime = performance.now();
-        this.fpsFrames = 0;
-        this.lastFpsUpdate = this._lastFrameTime;
+        this.hud.resetFrameTimer();
         if (!this._rafId) this._rafId = requestAnimationFrame(this.animate);
       }
     });
 
     document.addEventListener('pointerlockchange', () => {
-      if (document.pointerLockElement === this.renderer.domElement) {
-        this._lockHintUntil = performance.now() + 3400;
-      } else {
-        this._lockHintUntil = 0;
-      }
+      this._lockHintUntil = document.pointerLockElement === this.renderer.domElement
+        ? performance.now() + 3400
+        : 0;
     });
 
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
-      if (this.elTelHealth) {
-        this.elTelHealth.textContent = 'CONTEXT LOST';
-        this.elTelHealth.className = 'tel-warn';
-      }
+      this.hud.setHealth('CONTEXT LOST', false);
     });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
-      if (this.elTelHealth) {
-        this.elTelHealth.textContent = 'OK';
-        this.elTelHealth.className = 'tel-ok';
-      }
+      this.hud.setHealth('OK', true);
       this.updateEnvironmentReflection();
       this.renderer.shadowMap.needsUpdate = true;
     });
@@ -608,7 +512,7 @@ export class OceanTrainApp {
     const rh = Math.max(1, Math.floor(h * q.reflectionScale));
     this.planarRefRT.setSize(rw, rh);
     this.planarRefLabel = `${rw}×${rh}`;
-    if (this.elTelRef) this.elTelRef.textContent = this.planarRefLabel;
+    this.hud.setPlanarRefLabel(this.planarRefLabel);
     this.carriage.dustMat.uniforms.uPixelRatio.value = pr;
     this.pipeline.applyQuality(q, w, h);
   }
@@ -682,8 +586,24 @@ export class OceanTrainApp {
     this.waterMat.uniforms.uSpeedNorm.value = speedNorm;
     this.trackMat.uniforms.uDistance.value = this.distance;
 
-    // Update landmarks first so ocean waterline foam, sunset pole shadows & spatial audio share exact current-frame positions
-    this.landmarks.update(elapsed, this.distance, this.timeOfDay);
+    const lighting = this.syncTimeOfDayLighting(elapsed);
+
+    // Check station docking state & trigger pneumatic brake hiss when coming to a full stop
+    const stSpan = CONFIG.landmarks.stationSpan;
+    const nextStationZ = ((this.distance + 440.0) % stSpan) + CONFIG.landmarks.stationMinZ;
+    const nearStation = Math.abs(nextStationZ) < 26.0;
+    const isStopped = this.targetSpeed === 0 && this.currentSpeed < 0.35;
+    const atStation = nearStation && isStopped;
+    if (this._wasMoving && isStopped) {
+      this.audioEngine.playBrakeRelease(nearStation);
+      this._wasMoving = false;
+    } else if (this.currentSpeed > 0.8) {
+      this._wasMoving = true;
+    }
+    this._dockedAtStation = atStation;
+
+    // Update landmarks so ocean waterline foam, seagulls, sunset pole shadows & spatial audio share exact current-frame positions
+    this.landmarks.update(elapsed, this.distance, this.timeOfDay, lighting.activeKeyColor, this._horizonCol, atStation);
     const lhPos = this.landmarks.lighthouseGroup.position;
     const stPos = this.landmarks.stationGroup.position;
     const poleOffsetZ = this.landmarks.poleCorridor.position.z;
@@ -694,13 +614,13 @@ export class OceanTrainApp {
     this._landmarkAudioPos.lighthouseZ = lhPos.z;
     this._landmarkAudioPos.stationX = stPos.x;
     this._landmarkAudioPos.stationZ = stPos.z;
+    this._landmarkAudioPos.atStation = atStation;
 
     const prev = this.fpsController._state;
     const railClackImpulse = this.audioEngine.update(
       this.camera, elapsed, dt, this.currentSpeed, speedNorm, prev.windowProximity, prev.deckFactor, this._landmarkAudioPos
     );
     const state = this.fpsController.update(elapsed, dt, railClackImpulse, speedNorm);
-    const lighting = this.syncTimeOfDayLighting(elapsed);
 
     this.carriage.update(
       elapsed, dt, this.distance, speedNorm, lighting.activeKeyColor, lighting.elev,
@@ -709,7 +629,6 @@ export class OceanTrainApp {
     this.pipeline.setFocusByGaze(state.isWindowGaze, state.pitch, this.camera.position.y);
     this.skyMesh.position.copy(this.camera.position);
 
-    const hint = this.elGazeHint;
     let hintText = '';
     if (state.isWindowGaze) {
       hintText = state.isOnDeck
@@ -717,37 +636,27 @@ export class OceanTrainApp {
         : '按 [E] 返回走廊 · 向下俯视观察水下铁轨焦散';
     } else if (state.isSitting) {
       hintText = '已落座墨绿丝绒椅 · 按 [C] 或 WASD 起身';
+    } else if (atStation) {
+      hintText = '已停靠海上小站 · 静听潮声与风铃，按 [Q/R] 启程';
     } else if (state.isOnDeck && state.windowProximity > 0.45) {
       hintText = '按 [E] 倚靠露天观景护栏';
     } else if (!state.isOnDeck && state.windowProximity > 0.42) {
       hintText = '按 [E] 倚窗看海 · 按 [C] 落座';
+    } else if (nearStation && this.targetSpeed > 0) {
+      hintText = '左侧驶过海上小站 · 可按 [Q/R] 减速停靠';
     } else if (this._lockHintUntil > performance.now()) {
       hintText = '视角已锁定 · 按 [ESC] 释放鼠标操作底部控制栏';
-    }
-    if (hintText !== this._lastHintText) {
-      this._lastHintText = hintText;
-      if (hintText) {
-        this.elGazeHintText.textContent = hintText;
-        hint.style.opacity = '0.9';
-        hint.style.transform = 'translate(-50%, 0)';
-      } else {
-        hint.style.opacity = '0';
-        hint.style.transform = 'translate(-50%, 8px)';
-      }
     }
 
     const phaseIndex = this.timeOfDay < 0.35 ? 0 : this.timeOfDay < 0.72 ? 1 : 2;
     const phaseLabel = phaseIndex === 0 ? '粉金日落' : phaseIndex === 1 ? '紫罗兰暮光' : '月光星海';
-    const zoneLabel = state.isOnDeck ? '车尾露天观景台' : (state.isSitting ? '丝绒座椅' : '复古主厢');
+    const zoneLabel = atStation ? '海上小站停靠' : (state.isOnDeck ? '车尾露天观景台' : (state.isSitting ? '丝绒座椅' : '复古主厢'));
     const speedKmh = Math.round(this.currentSpeed * 3.6);
     const statusText = `${phaseLabel} · ${speedKmh} km/h · ${zoneLabel} · ${this.isMuted ? '已静音' : '空间声场'}`;
-    if (statusText !== this._lastStatusText) {
-      this._lastStatusText = statusText;
-      this.elStatus.textContent = statusText;
-    }
+    this.hud.updateFrameUI(hintText, statusText);
     if (phaseIndex !== this.lastPhaseIndex) {
       this.lastPhaseIndex = phaseIndex;
-      this.updateHUDButtons();
+      this.syncHUD();
     }
 
     if (this._envUpdateStep >= 0 && this._envUpdateStep < 6) {
@@ -802,37 +711,6 @@ export class OceanTrainApp {
     this.pipeline.update(elapsed, dt);
     this.pipeline.render();
 
-    const now = performance.now();
-    const frameMs = now - this._lastFrameTime;
-    this._lastFrameTime = now;
-    if (frameMs > 0 && frameMs < 500) {
-      this._frameMsBuf[this._frameMsCursor] = frameMs;
-      this._frameMsCursor = (this._frameMsCursor + 1) % this._frameMsBuf.length;
-      if (this._frameMsCount < this._frameMsBuf.length) this._frameMsCount++;
-    }
-
-    this.fpsFrames++;
-    if (now - this.lastFpsUpdate >= 400) {
-      if (this.showTelemetry) {
-        const fps = Math.round((this.fpsFrames * 1000) / (now - this.lastFpsUpdate));
-        const ms = ((now - this.lastFpsUpdate) / Math.max(this.fpsFrames, 1)).toFixed(1);
-        this.elTelFps.textContent = `${fps} / ${ms} ms`;
-        if (this._frameMsCount > 0 && this.elTelP95) {
-          const n = this._frameMsCount;
-          const view = this._frameMsSorted.subarray(0, n);
-          view.set(this._frameMsBuf.subarray(0, n));
-          view.sort();
-          const p95 = view[Math.min(n - 1, Math.floor(n * 0.95))].toFixed(1);
-          const maxMs = view[n - 1].toFixed(1);
-          this.elTelP95.textContent = `${p95} / ${maxMs} ms`;
-        }
-        this.elTelCalls.textContent = String(this.renderer.info.render.calls);
-        this.elTelTris.textContent = this.renderer.info.render.triangles.toLocaleString();
-        this.elTelSpeed.textContent = `${speedKmh} km/h`;
-        this.elTelZone.textContent = zoneLabel;
-      }
-      this.fpsFrames = 0;
-      this.lastFpsUpdate = now;
-    }
+    this.hud.recordFrameSample(performance.now(), this.renderer.info.render, speedKmh, zoneLabel);
   };
 }
