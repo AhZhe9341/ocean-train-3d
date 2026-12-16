@@ -1,4 +1,4 @@
-# 海上列车 · Ocean Train 3D (Route A 极致写真版)
+# 海上列车 · Ocean Train 3D
 
 基于 Three.js 与 WebGL2 构建的《海上列车》沉浸式 3D 场景工程，内置核显三档自适应画质、Vite 模块化分包、静态质检门禁与 GitHub Pages 自动部署。
 
