@@ -38,7 +38,7 @@ export const CONFIG = {
   rendering: {
     waterSegments: 128,
     envCubeSize: 256,
-    envUpdateThreshold: 0.025,
+    envUpdateThreshold: 0.032,
     autoTimeRate: 0.0058,
   },
   landmarks: {

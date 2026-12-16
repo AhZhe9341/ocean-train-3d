@@ -251,18 +251,22 @@ export const WATER_FRAG = /* glsl */ `
     float fresnel = F0 + (1.0 - F0) * safePow(1.0 - NdotV, 5.0);
     fresnel = clamp(fresnel * 1.06, 0.024, 0.985);
 
-    // Real-Time Planar Mirror Reflection blended cleanly with Cubemap Sky Fallback at screen borders
+    // Real-Time Planar Mirror Reflection (objects-only alpha-cleared RT composited over cubemap sky)
     vec2 refBase = vRefUv.xy / max(vRefUv.w, 1e-4);
     float distortScale = mix(0.048, 0.018, smoothstep(8.0, 120.0, dist));
     vec2 refSampleUV = refBase + N.xz * distortScale;
     float inBounds = smoothstep(0.0, 0.05, refSampleUV.x) * smoothstep(1.0, 0.95, refSampleUV.x)
                    * smoothstep(0.0, 0.05, refSampleUV.y) * smoothstep(1.0, 0.95, refSampleUV.y);
-    vec3 planarReflect = clamp(texture2D(uPlanarRefMap, clamp(refSampleUV, 0.002, 0.998)).rgb, vec3(0.0), vec3(24.0));
+    vec4 planarSample = texture2D(uPlanarRefMap, clamp(refSampleUV, 0.002, 0.998));
+    vec3 planarRgb = clamp(planarSample.rgb, vec3(0.0), vec3(24.0));
+    float planarAlpha = clamp(planarSample.a, 0.0, 1.0);
 
     vec3 R = reflect(-V, N);
     R.y = max(R.y, 0.004);
     vec3 cubeReflect = clamp(textureCube(uEnvMap, R).rgb, vec3(0.0), vec3(24.0));
-    vec3 reflectionCol = mix(cubeReflect, planarReflect, inBounds * step(0.01, vRefUv.w));
+    // Premultiplied Over preserves opaque edges without dark fringing AND keeps additive beams glowing over sky
+    vec3 planarComp = planarRgb + cubeReflect * (1.0 - planarAlpha);
+    vec3 reflectionCol = mix(cubeReflect, planarComp, inBounds * step(0.01, vRefUv.w));
 
     // Dual-lobe GGX specular glitter (crisp solar/lunar sparkle + broad twilight sheen)
     vec3 L = normalize(uWaterLightDir);

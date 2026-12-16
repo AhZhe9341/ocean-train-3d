@@ -48,7 +48,9 @@ export class OceanTrainApp {
     this.timeOfDay = CONFIG.timePresets.sunset;
     this.timeDir = 1;
     this.lastEnvTimeOfDay = -1.0;
-    this.lastShadowTime = -1.0;
+    this._pendingPmremUpdate = false;
+    this._shadowNeedsInit = true;
+    this._lastShadowLightDir = new THREE.Vector3();
     this.autoTimeFlow = true;
 
     this.speedIndex = 0;
@@ -60,8 +62,16 @@ export class OceanTrainApp {
     this.showTelemetry = false;
     this.photoMode = false;
     this.lastPhaseIndex = -1;
+    this._lastHintText = null;
+    this._lastStatusText = '';
     this.fpsFrames = 0;
     this.lastFpsUpdate = performance.now();
+    this._lastFrameTime = performance.now();
+    this._frameMsBuf = new Float32Array(120);
+    this._frameMsSorted = new Float32Array(120);
+    this._frameMsCursor = 0;
+    this._frameMsCount = 0;
+    this._prevClearColor = new THREE.Color();
 
     this._sunDir = new THREE.Vector3();
     this._waterLightDir = new THREE.Vector3();
@@ -252,16 +262,28 @@ export class OceanTrainApp {
     this.animate();
   }
 
-  updateEnvironmentReflection() {
+  captureEnvironmentCubemap() {
     this.skyMat.uniforms.uIsEnvPass.value = 1.0;
     this.envCubeCamera.update(this.renderer, this.skyScene);
     this.skyMat.uniforms.uIsEnvPass.value = 0.0;
+    this.lastEnvTimeOfDay = this.timeOfDay;
+  }
 
+  commitEnvironmentPMREM() {
     const nextPmremRT = this.pmrem.fromCubemap(this.envCubeRT.texture);
     if (this.currentPmremRT) this.currentPmremRT.dispose();
     this.currentPmremRT = nextPmremRT;
     this.scene.environment = nextPmremRT.texture;
-    this.lastEnvTimeOfDay = this.timeOfDay;
+    this._pendingPmremUpdate = false;
+  }
+
+  updateEnvironmentReflection(staggered = false) {
+    this.captureEnvironmentCubemap();
+    if (staggered) {
+      this._pendingPmremUpdate = true;
+    } else {
+      this.commitEnvironmentPMREM();
+    }
   }
 
   setTimePreset(val) {
@@ -412,6 +434,7 @@ export class OceanTrainApp {
     this.elTelemetry = $('telemetry-panel');
     this.elTelHealth = $('tel-health');
     this.elTelFps = $('tel-fps');
+    this.elTelP95 = $('tel-p95');
     this.elTelCalls = $('tel-calls');
     this.elTelTris = $('tel-tris');
     this.elTelSpeed = $('tel-speed');
@@ -534,7 +557,7 @@ export class OceanTrainApp {
     this.pipeline.applyQuality(q, w, h);
   }
 
-  // 平面反射：以水面 y=0 镜像相机，仅渲染水面以上的物体（天空、地标）
+  // 平面反射：以水面 y=0 镜像相机，跳过昂贵的天空体积云（由 uEnvMap 兜底），仅渲染地标与前节联挂车厢/车头灯
   renderPlanarReflection() {
     const cam = this.camera;
     const rc = this.refCamera;
@@ -554,19 +577,24 @@ export class OceanTrainApp {
 
     this.waterMesh.visible = false;
     this.seabedMesh.visible = false;
-    this.carriage.group.visible = false;
-    this.skyMesh.position.copy(rc.position);
-    this.skyMat.uniforms.uIsEnvPass.value = 1.0;
+    this.skyMesh.visible = false;
+    this.carriage.mainCarGroup.visible = false;
+
+    this.renderer.getClearColor(this._prevClearColor);
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    this.renderer.setClearColor(0x000000, 0);
     this.renderer.clippingPlanes = [this.refClipPlane];
     this.renderer.setRenderTarget(this.planarRefRT);
+    this.renderer.clear(true, true, false);
     this.renderer.render(this.scene, rc);
     this.renderer.setRenderTarget(null);
     this.renderer.clippingPlanes = [];
-    this.skyMat.uniforms.uIsEnvPass.value = 0.0;
+    this.renderer.setClearColor(this._prevClearColor, prevClearAlpha);
+
     this.waterMesh.visible = true;
     this.seabedMesh.visible = true;
-    this.carriage.group.visible = true;
-    this.skyMesh.position.copy(cam.position);
+    this.skyMesh.visible = true;
+    this.carriage.mainCarGroup.visible = true;
   }
 
   animate = () => {
@@ -622,30 +650,39 @@ export class OceanTrainApp {
     } else if (!state.isOnDeck && state.windowProximity > 0.42) {
       hintText = '按 [E] 倚窗看海 · 按 [C] 落座';
     }
-    if (hintText) {
-      this.elGazeHintText.textContent = hintText;
-      hint.style.opacity = '0.9';
-      hint.style.transform = 'translate(-50%, 0)';
-    } else {
-      hint.style.opacity = '0';
-      hint.style.transform = 'translate(-50%, 8px)';
+    if (hintText !== this._lastHintText) {
+      this._lastHintText = hintText;
+      if (hintText) {
+        this.elGazeHintText.textContent = hintText;
+        hint.style.opacity = '0.9';
+        hint.style.transform = 'translate(-50%, 0)';
+      } else {
+        hint.style.opacity = '0';
+        hint.style.transform = 'translate(-50%, 8px)';
+      }
     }
 
     const phaseIndex = this.timeOfDay < 0.35 ? 0 : this.timeOfDay < 0.72 ? 1 : 2;
     const phaseLabel = phaseIndex === 0 ? '粉金日落' : phaseIndex === 1 ? '紫罗兰暮光' : '月光星海';
     const zoneLabel = state.isOnDeck ? '车尾露天观景台' : (state.isSitting ? '丝绒座椅' : '复古主厢');
     const speedKmh = Math.round(this.currentSpeed * 3.6);
-    this.elStatus.textContent = `${phaseLabel} · ${speedKmh} km/h · ${zoneLabel} · ${this.isMuted ? '已静音' : '空间声场'}`;
+    const statusText = `${phaseLabel} · ${speedKmh} km/h · ${zoneLabel} · ${this.isMuted ? '已静音' : '空间声场'}`;
+    if (statusText !== this._lastStatusText) {
+      this._lastStatusText = statusText;
+      this.elStatus.textContent = statusText;
+    }
     if (phaseIndex !== this.lastPhaseIndex) {
       this.lastPhaseIndex = phaseIndex;
       this.updateHUDButtons();
     }
 
-    if (this.autoTimeFlow && Math.abs(this.timeOfDay - this.lastEnvTimeOfDay) >= CONFIG.rendering.envUpdateThreshold) {
-      this.updateEnvironmentReflection();
+    if (this._pendingPmremUpdate) {
+      this.commitEnvironmentPMREM();
+    } else if (this.autoTimeFlow && Math.abs(this.timeOfDay - this.lastEnvTimeOfDay) >= CONFIG.rendering.envUpdateThreshold) {
+      this.updateEnvironmentReflection(true);
     }
 
-    // Pass 1：水面平面反射
+    // Pass 1：水面平面反射（跳过天空，仅渲染地标与前节车厢/大灯）
     this.renderPlanarReflection();
 
     // Pass 2：0.5x 折射（仅海底与铁轨）
@@ -661,22 +698,43 @@ export class OceanTrainApp {
     this.waterMesh.visible = true;
     this.skyMesh.visible = true;
 
-    if (Math.abs(this.timeOfDay - this.lastShadowTime) > 0.004) {
+    if (this._shadowNeedsInit || this._waterLightDir.distanceToSquared(this._lastShadowLightDir) > 1e-5) {
       this.renderer.shadowMap.needsUpdate = true;
-      this.lastShadowTime = this.timeOfDay;
+      this._lastShadowLightDir.copy(this._waterLightDir);
+      this._shadowNeedsInit = false;
     }
+
+    // 站在车尾露天阳台且面向车尾海面时，车厢玻璃与车内浮尘完全位于视锥后方，跳过全屏 HDR 抓屏拷贝
+    this.pipeline.skipGlassPass = this.camera.position.z > 7.1 && this._camForward.z > 0.72;
 
     // Pass 3：主场景 + 景深 + 车窗折射 + 泛光 + 调色
     this.pipeline.update(elapsed, dt);
     this.pipeline.render();
 
-    this.fpsFrames++;
     const now = performance.now();
+    const frameMs = now - this._lastFrameTime;
+    this._lastFrameTime = now;
+    if (frameMs > 0 && frameMs < 500) {
+      this._frameMsBuf[this._frameMsCursor] = frameMs;
+      this._frameMsCursor = (this._frameMsCursor + 1) % this._frameMsBuf.length;
+      if (this._frameMsCount < this._frameMsBuf.length) this._frameMsCount++;
+    }
+
+    this.fpsFrames++;
     if (now - this.lastFpsUpdate >= 400) {
       if (this.showTelemetry) {
         const fps = Math.round((this.fpsFrames * 1000) / (now - this.lastFpsUpdate));
         const ms = ((now - this.lastFpsUpdate) / Math.max(this.fpsFrames, 1)).toFixed(1);
         this.elTelFps.textContent = `${fps} / ${ms} ms`;
+        if (this._frameMsCount > 0 && this.elTelP95) {
+          const n = this._frameMsCount;
+          const view = this._frameMsSorted.subarray(0, n);
+          view.set(this._frameMsBuf.subarray(0, n));
+          view.sort();
+          const p95 = view[Math.min(n - 1, Math.floor(n * 0.95))].toFixed(1);
+          const maxMs = view[n - 1].toFixed(1);
+          this.elTelP95.textContent = `${p95} / ${maxMs} ms`;
+        }
         this.elTelCalls.textContent = String(this.renderer.info.render.calls);
         this.elTelTris.textContent = this.renderer.info.render.triangles.toLocaleString();
         this.elTelSpeed.textContent = `${speedKmh} km/h`;

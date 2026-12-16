@@ -82,6 +82,7 @@ export class CinematicPipeline {
     this.targetFocus = 68.0;
     this.currentAperture = 0.0;
     this.targetAperture = 0.0;
+    this.skipGlassPass = false;
 
     // Pass 1: Render main scene -> snapshot backdropRT -> overlay refractive glass + rays + dust -> Bokeh DoF
     this.bokehPass = new ShaderPass({
@@ -112,16 +113,18 @@ export class CinematicPipeline {
       r.clear();
       r.render(this.scene, this.camera);
 
-      // 1b. Snapshot HDR backdrop into backdropRT (1 quad draw call, zero double-scene render!)
-      r.setRenderTarget(this.backdropRT);
-      r.render(this.copyScene, this.copyCamera);
+      if (!this.skipGlassPass) {
+        // 1b. Snapshot HDR backdrop into backdropRT (1 quad draw call, zero double-scene render!)
+        r.setRenderTarget(this.backdropRT);
+        r.render(this.copyScene, this.copyCamera);
 
-      // 1c. Render refractive micro-droplet window glass + god rays + dust motes into hdrRT using existing depth buffer
-      r.setRenderTarget(this.hdrRT);
-      const prevAutoClear = r.autoClear;
-      r.autoClear = false;
-      r.render(this.glassScene, this.camera);
-      r.autoClear = prevAutoClear;
+        // 1c. Render refractive micro-droplet window glass + god rays + dust motes into hdrRT using existing depth buffer
+        r.setRenderTarget(this.hdrRT);
+        const prevAutoClear = r.autoClear;
+        r.autoClear = false;
+        r.render(this.glassScene, this.camera);
+        r.autoClear = prevAutoClear;
+      }
 
       // 1d. Run Golden-Angle Bokeh DoF into EffectComposer buffer
       drawBokeh(r, writeBuffer, readBuffer);
@@ -134,6 +137,13 @@ export class CinematicPipeline {
       0.52,
       0.98
     );
+    const origBloomSetSize = this.bloomPass.setSize.bind(this.bloomPass);
+    this.bloomPass.setSize = (w, h) => {
+      origBloomSetSize(
+        Math.max(1, Math.floor(w * this.quality.bloomScale)),
+        Math.max(1, Math.floor(h * this.quality.bloomScale))
+      );
+    };
     this.composer.addPass(this.bloomPass);
 
     this.composer.addPass(new OutputPass());
@@ -207,10 +217,6 @@ export class CinematicPipeline {
     this.windowGlassMat.uniforms.uResolution.value.set(rtW, rtH);
     this.composer.setSize(rtW, rtH);
     this.bokehPass.uniforms.uResolution.value.set(rtW, rtH);
-    this.bloomPass.setSize(
-      Math.max(1, Math.floor(rtW * this.quality.bloomScale)),
-      Math.max(1, Math.floor(rtH * this.quality.bloomScale))
-    );
     this.fxaaPass.uniforms['resolution'].value.set(1 / rtW, 1 / rtH);
   }
 

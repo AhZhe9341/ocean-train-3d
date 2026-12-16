@@ -21,7 +21,9 @@ import {
 export class CarriageInterior {
   constructor() {
     this.group = new THREE.Group();
+    this.mainCarGroup = new THREE.Group();
     this.frontCarGroup = new THREE.Group();
+    this.group.add(this.mainCarGroup);
     this.glassScene = new THREE.Scene(); // Dedicated refractive glass + interior god-rays overlay
     this.straps = [];
     this._strapDummy = new THREE.Object3D();
@@ -101,7 +103,7 @@ export class CarriageInterior {
     const mainFloor = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.14, 14.0), floorMat);
     mainFloor.position.set(0, 0.55, 0);
     mainFloor.receiveShadow = true;
-    this.group.add(mainFloor);
+    this.mainCarGroup.add(mainFloor);
 
     pushBox(bCeiling, 2.90, 0.14, 14.0, 0, 3.08, 0);
     for (let z = -6.0; z <= 6.0; z += 2.4) {
@@ -179,7 +181,7 @@ export class CarriageInterior {
     }
     this.strapInstanced.instanceMatrix.needsUpdate = true;
     this.ringInstanced.instanceMatrix.needsUpdate = true;
-    this.group.add(this.strapInstanced, this.ringInstanced);
+    this.mainCarGroup.add(this.strapInstanced, this.ringInstanced);
 
     // 3. Front Bulkhead (z = -6.95): Clear Mullioned Glass Door looking straight into Front Coupled Carriage
     pushBox(bDarkMahog, 0.92, 2.46, 0.16, -0.99, 1.85, -6.95);
@@ -196,7 +198,7 @@ export class CarriageInterior {
 
     const frontDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 1.14), doorGlassMat);
     frontDoorGlass.position.set(0, 2.02, -6.95);
-    this.group.add(frontDoorGlass);
+    this.mainCarGroup.add(frontDoorGlass);
 
     // Front Rubber Accordion Gangway Archway (open center so you see into front carriage!)
     pushBox(bRubber, 0.16, 2.18, 0.82, -0.58, 1.72, -7.42);
@@ -227,12 +229,12 @@ export class CarriageInterior {
 
     const rearSlidingDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 1.14), doorGlassMat);
     rearSlidingDoorGlass.position.set(-0.96, 2.05, 6.83);
-    this.group.add(rearSlidingDoorGlass);
+    this.mainCarGroup.add(rearSlidingDoorGlass);
 
     // Warm interior spill light illuminating the wooden balcony threshold
     const doorwaySpill = new THREE.PointLight('#ffaa58', 1.35, 4.8, 1.8);
     doorwaySpill.position.set(0, 2.48, 7.22);
-    this.group.add(doorwaySpill);
+    this.mainCarGroup.add(doorwaySpill);
 
     // 5. Walkable Rear Open-Air Observation Deck (z ∈ [7.0, 10.6])
     pushBox(bDarkMahog, 2.72, 0.14, 3.65, 0, 0.55, 8.80);
@@ -287,7 +289,7 @@ export class CarriageInterior {
     ];
     for (const [bucket, mat, castS, recvS] of mainParts) {
       const m = createMergedMesh(bucket, mat, castS, recvS);
-      if (m) this.group.add(m);
+      if (m) this.mainCarGroup.add(m);
     }
 
     // 7. Front Coupled Carriage (Full Interior + Real Transparent Panoramic Windows) + Streamlined Locomotive
@@ -498,11 +500,17 @@ export class CarriageInterior {
       if (m) this.frontCarGroup.add(m);
     }
 
-    // Soft Fresnel volumetric locomotive headlight cones
+    // Soft Fresnel volumetric locomotive headlight cones (RGB additive, preserve RT alpha for planar reflection Over)
     this.headlightBeamMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneFactor,
+      blendEquationAlpha: THREE.AddEquation,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
       side: THREE.FrontSide,
       uniforms: {
         uBeamColor: { value: new THREE.Color('#ffdca4') },

@@ -145,11 +145,17 @@ export class SeaLandmarks {
       if (mesh) this.lighthouseGroup.add(mesh);
     }
 
-    // Rotating Soft Volumetric Fresnel Light Beams (dual opposite beams, zero hard triangle edges)
+    // Rotating Soft Volumetric Fresnel Light Beams (RGB additive, preserve RT alpha for planar reflection Over)
     this.lhBeamMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneFactor,
+      blendEquationAlpha: THREE.AddEquation,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
       side: THREE.FrontSide,
       uniforms: {
         uBeamColor: { value: new THREE.Color('#ffe4ad') },
