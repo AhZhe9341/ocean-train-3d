@@ -306,7 +306,7 @@ export const WATER_FRAG = /* glsl */ `
       float gx = clamp(floor((dSt.x + 3.4) / 2.2667 + 0.5), 0.0, 3.0) * 2.2667 - 3.4;
       float gz = clamp(floor((dSt.y + 6.0) / 4.0 + 0.5), 0.0, 3.0) * 4.0 - 6.0;
       float dPiling = length(dSt - vec2(gx, gz)) - 0.22;
-      vec2 qStep = abs(dSt - vec2(5.1, 4.2)) - vec2(1.30, 0.48);
+      vec2 qStep = abs(dSt - vec2(5.68, 4.2)) - vec2(0.42, 1.12);
       float dStep = length(max(qStep, vec2(0.0)));
       float dStSurf = min(dPiling, dStep);
       if (dStSurf < 1.6) {

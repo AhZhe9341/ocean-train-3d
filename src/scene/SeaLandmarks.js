@@ -201,46 +201,162 @@ export class SeaLandmarks {
     this.stationGroup.position.set(CONFIG.landmarks.stationX, 0.0, -240.0);
     const stWood = [], stDark = [], stIron = [], stGlow = [], stSign = [];
 
-    // Cross-braced sea pilings driven deep into seabed
-    for (const px of [-3.4, -1.1, 1.1, 3.4]) {
-      for (const pz of [-6.0, -2.0, 2.0, 6.0]) {
-        pushCyl(stDark, 0.16, 0.20, 4.0, 8, px, -0.2, pz);
+    // 3a. Substructure: 4x4 pilings capped cleanly below deck (top y=1.24 < deck 1.61) + girders & cross-bracing
+    const pileXs = [-3.4, -1.133, 1.133, 3.4];
+    const pileZs = [-6.0, -2.0, 2.0, 6.0];
+    for (const px of pileXs) {
+      pushBox(stDark, 0.22, 0.20, 13.8, px, 1.22, 0);
+      for (const pz of pileZs) {
+        pushCyl(stDark, 0.16, 0.21, 3.84, 8, px, -0.68, pz);
+        pushCyl(stIron, 0.185, 0.185, 0.09, 8, px, 0.96, pz);
       }
     }
-    // Timber plank platform & water-entry steps
-    pushBox(stWood, 7.6, 0.28, 14.0, 0, 1.48, 0);
-    pushBox(stDark, 7.8, 0.20, 14.2, 0, 1.24, 0);
-    pushBox(stWood, 2.6, 0.16, 0.9, 4.1, 1.02, 4.2);
-    pushBox(stWood, 2.6, 0.16, 0.9, 4.7, 0.62, 4.2);
-    pushBox(stWood, 2.6, 0.16, 0.9, 5.3, 0.24, 4.2);
+    for (const pz of pileZs) {
+      pushBox(stDark, 7.4, 0.20, 0.22, 0, 1.22, pz);
+    }
+    // Diagonal sway braces between outer pilings above waterline
+    for (const bz of [-4.0, 0.0, 4.0]) {
+      pushBox(stDark, 0.09, 0.09, 4.15,  3.4, 0.62, bz,  0.26, 0, 0);
+      pushBox(stDark, 0.09, 0.09, 4.15, -3.4, 0.62, bz, -0.26, 0, 0);
+    }
 
-    // Waiting shelter back wall, slatted side screens, bench & columns
-    pushBox(stDark, 0.24, 3.2, 8.2, -2.6, 3.2, 0);
-    for (let z = -3.8; z <= 3.8; z += 1.9) {
-      pushBox(stWood, 0.18, 3.3, 0.18, 1.8, 3.25, z);
+    // 3b. Platform plank deck (top y = 1.61m), front edge curb & cast-iron mooring bollards
+    pushBox(stDark, 7.76, 0.14, 14.16, 0, 1.38, 0);
+    pushBox(stWood, 7.60, 0.16, 14.00, 0, 1.53, 0);
+    pushBox(stWood, 0.16, 0.06, 10.10, 3.70, 1.64, -1.95);
+    pushBox(stWood, 0.16, 0.06,  1.70, 3.70, 1.64,  6.15);
+    for (const bz of [-6.35, 6.35]) {
+      pushCyl(stIron, 0.11, 0.13, 0.30, 8, 3.46, 1.76, bz);
+      pushCyl(stIron, 0.15, 0.15, 0.06, 8, 3.46, 1.92, bz);
     }
-    // Overhanging pitched timber roof
-    pushBox(stDark, 3.4, 0.18, 9.6, -1.6, 5.15, 0, 0, 0,  0.34);
-    pushBox(stDark, 3.4, 0.18, 9.6,  1.2, 5.15, 0, 0, 0, -0.34);
-    pushBox(stWood, 0.24, 0.26, 9.8, -0.2, 5.72, 0);
-    // Waiting bench inside shelter
-    pushBox(stWood, 0.65, 0.12, 4.8, -1.8, 2.08, 0);
-    pushBox(stDark, 0.12, 0.45, 4.8, -2.15, 2.40, 0);
-    // Vintage station signboard & glowing round station clock
-    pushCyl(stIron, 0.06, 0.06, 2.4, 8, 2.6, 2.7, -5.2);
-    pushBox(stSign, 0.12, 0.72, 2.0, 2.6, 3.4, -5.2);
-    pushCyl(stIron, 0.46, 0.46, 0.16, 16, 1.8, 4.15, 0, 0, Math.PI / 2);
-    pushCyl(stGlow, 0.38, 0.38, 0.18, 16, 1.8, 4.15, 0, 0, Math.PI / 2);
-    // Warm eaves lanterns & glowing ticket window
-    pushBox(stGlow, 0.16, 1.05, 1.8, -2.42, 3.1, -1.6);
-    for (const lz of [-3.4, 0.0, 3.4]) {
-      pushCyl(stIron, 0.04, 0.04, 0.42, 6, 1.5, 4.6, lz);
-      pushGeo(stGlow, new THREE.SphereGeometry(0.18, 10, 8), 1.5, 4.32, lz);
+
+    // 3c. Water-entry timber staircase (centered at z = 4.2, width 2.2m along Z, supported by angled stringers)
+    for (const sz of [3.16, 5.24]) {
+      pushBox(stDark, 3.06, 0.16, 0.12, 4.88, 0.535, sz, 0, 0, -0.6435);
+      pushCyl(stDark, 0.11, 0.14, 2.50, 8, 5.62, -1.18, sz);
+      pushBox(stDark, 0.09, 0.94, 0.09, 3.72, 2.08, sz);
+      pushBox(stDark, 0.09, 1.16, 0.09, 5.58, 0.56, sz);
+      pushBox(stWood, 2.38, 0.07, 0.08, 4.65, 1.84, sz, 0, 0, -0.6435);
     }
-    // Platform safety railings along rear edge
-    pushBox(stWood, 0.10, 0.08, 13.8, -3.65, 2.52, 0);
-    for (let z = -6.5; z <= 6.5; z += 1.6) {
-      pushBox(stDark, 0.08, 0.96, 0.08, -3.65, 2.02, z);
+    for (let k = 0; k < 6; k++) {
+      pushBox(stWood, 0.44, 0.09, 2.20, 3.98 + k * 0.40, 1.33 - k * 0.30, 4.20);
+    }
+
+    // 3d. Three-bay waiting pavilion (x in [-2.40, +1.60], z in [-4.20, +4.20], unobstructed center bay)
+    const postZs = [-4.2, -1.4, 1.4, 4.2];
+    // Back wall: dark lower wainscot + lighter weathered wood upper boarding + center ticket window opening
+    pushBox(stDark, 0.18, 0.86, 8.44, -2.40, 2.04, 0);
+    pushBox(stWood, 0.22, 0.07, 8.50, -2.39, 2.50, 0);
+    pushBox(stWood, 0.16, 2.06, 3.38, -2.40, 3.55, -2.51);
+    pushBox(stWood, 0.16, 2.06, 3.38, -2.40, 3.55,  2.51);
+    pushBox(stWood, 0.16, 1.02, 1.68, -2.40, 4.07,  0.00);
+
+    // Framed & mullioned warm glowing ticket office window + wooden counter shelf in center bay (z = 0)
+    pushBox(stDark, 0.36, 0.08, 1.88, -2.26, 2.51, 0.0);
+    pushBox(stDark, 0.22, 0.08, 1.82, -2.36, 3.58, 0.0);
+    pushBox(stDark, 0.22, 1.04, 0.09, -2.36, 3.04, -0.84);
+    pushBox(stDark, 0.22, 1.04, 0.09, -2.36, 3.04,  0.84);
+    pushBox(stGlow, 0.12, 0.98, 1.60, -2.38, 3.04, 0.0);
+    pushBox(stDark, 0.16, 0.98, 0.045, -2.35, 3.04, -0.28);
+    pushBox(stDark, 0.16, 0.98, 0.045, -2.35, 3.04,  0.28);
+    pushBox(stDark, 0.16, 0.045, 1.60, -2.35, 3.16,  0.0);
+
+    // Side half-walls + vertical slatted wind screens at z = ±4.20
+    for (const sideZ of [-4.20, 4.20]) {
+      pushBox(stDark, 2.60, 0.86, 0.16, -1.10, 2.04, sideZ);
+      pushBox(stWood, 2.66, 0.07, 0.20, -1.10, 2.50, sideZ);
+      for (let sx = -2.05; sx <= -0.15; sx += 0.38) {
+        pushBox(stWood, 0.07, 2.00, 0.09, sx, 3.53, sideZ);
+      }
+    }
+
+    // Structural posts, base plinths, knee braces, tie-beams & king-post roof trusses
+    for (const pz of postZs) {
+      pushBox(stDark, 0.20, 3.00, 0.20, -2.40, 3.11, pz);
+      pushBox(stDark, 0.26, 0.22, 0.26,  1.60, 1.72, pz);
+      pushBox(stWood, 0.18, 2.92, 0.18,  1.60, 3.08, pz);
+      if (pz > -4.0) pushBox(stDark, 0.10, 0.10, 0.62, 1.60, 4.28, pz - 0.22,  0.7854, 0, 0);
+      if (pz <  4.0) pushBox(stDark, 0.10, 0.10, 0.62, 1.60, 4.28, pz + 0.22, -0.7854, 0, 0);
+      pushBox(stDark, 4.24, 0.18, 0.18, -0.40, 4.60, pz);
+      pushBox(stDark, 0.15, 0.92, 0.15, -0.40, 5.10, pz);
+    }
+    // Longitudinal front & rear eaves header beams (y = 4.60, clear opening 2.89m)
+    pushBox(stDark, 0.20, 0.20, 9.40,  1.60, 4.60, 0);
+    pushBox(stDark, 0.20, 0.20, 9.40, -2.40, 4.60, 0);
+
+    // Gable end vertical timber louvers filling the roof triangles at z = ±4.20
+    for (const gz of [-4.20, 4.20]) {
+      for (const gx of [-1.45, -0.92, 0.12, 0.65]) {
+        const gyTop = 5.48 - Math.abs(gx + 0.40) * 0.376;
+        const gh = Math.max(0.16, gyTop - 4.68);
+        pushBox(stWood, 0.14, gh, 0.08, gx, 4.68 + gh * 0.5, gz);
+      }
+    }
+
+    // Symmetric overhanging pitched gable roof (ridge centered at x = -0.40, y = 5.56) + exposed rafters
+    pushBox(stDark, 2.92, 0.14, 9.80, -1.766, 5.046, 0, 0, 0,  0.36);
+    pushBox(stDark, 2.92, 0.14, 9.80,  0.966, 5.046, 0, 0, 0, -0.36);
+    pushBox(stWood, 0.22, 0.20, 9.96, -0.40,  5.60,  0);
+    pushBox(stWood, 0.08, 0.12, 9.82,  2.33,  4.53,  0);
+    pushBox(stWood, 0.08, 0.12, 9.82, -3.13,  4.53,  0);
+    for (let rz = -4.5; rz <= 4.5; rz += 1.5) {
+      pushBox(stWood, 2.88, 0.08, 0.08,  0.95, 4.97, rz, 0, 0, -0.36);
+      pushBox(stWood, 2.88, 0.08, 0.08, -1.75, 4.97, rz, 0, 0,  0.36);
+    }
+
+    // 3e. Two grounded wooden waiting benches with solid legs in left & right bays
+    for (const bz of [-2.80, 2.80]) {
+      pushBox(stWood, 0.54, 0.08, 2.16, -1.94, 2.04, bz);
+      pushBox(stDark, 0.08, 0.42, 2.16, -2.20, 2.32, bz, 0, 0, 0.08);
+      for (const lOff of [-0.88, 0.0, 0.88]) {
+        pushBox(stDark, 0.46, 0.40, 0.09, -1.96, 1.81, bz + lOff);
+      }
+    }
+
+    // 3f. Vertical round railway clock suspended cleanly under center front eaves beam (rz = Math.PI/2)
+    pushBox(stIron, 0.08, 0.16, 0.10, 1.66, 4.46, 0.0);
+    pushCyl(stIron, 0.31, 0.31, 0.13, 18, 1.66, 4.12, 0.0, 0, 0, Math.PI / 2);
+    pushCyl(stGlow, 0.25, 0.25, 0.145, 18, 1.665, 4.12, 0.0, 0, 0, Math.PI / 2);
+    // Clock hands anchored squarely at center pin (4.12, 0.0) on +X dial face
+    pushBox(stIron, 0.02, 0.21, 0.026, 1.745, 4.180, -0.086, -0.96, 0, 0);
+    pushBox(stIron, 0.02, 0.15, 0.030, 1.745, 4.059,  0.043,  2.53, 0, 0);
+    pushCyl(stIron, 0.028, 0.028, 0.03, 8, 1.745, 4.12, 0.0, 0, 0, Math.PI / 2);
+
+    // Warm shaded lanterns in left & right front bays + interior center bay
+    for (const [lx, ly, lz] of [
+      [ 1.56, 4.16, -2.80],
+      [ 1.56, 4.16,  2.80],
+      [-0.40, 4.16,  0.00],
+    ]) {
+      pushCyl(stIron, 0.025, 0.025, 0.36, 6, lx, ly + 0.24, lz);
+      pushGeo(stIron, new THREE.ConeGeometry(0.19, 0.11, 10), lx, ly + 0.09, lz);
+      pushGeo(stGlow, new THREE.SphereGeometry(0.135, 10, 8), lx, ly - 0.03, lz);
+    }
+
+    // 3g. Two-post framed vintage railway signboard with mini rain-hood & lamp
+    for (const sz of [-6.32, -4.78]) {
+      pushBox(stDark, 0.12, 2.08, 0.12, 2.20, 2.65, sz);
+      pushBox(stDark, 0.18, 0.16, 0.18, 2.20, 1.69, sz);
+    }
+    pushBox(stDark, 0.10, 0.80, 1.72, 2.20, 3.22, -5.55);
+    pushBox(stWood, 0.28, 0.07, 1.88, 2.20, 3.65, -5.55);
+    pushBox(stSign, 0.116, 0.64, 1.44, 2.20, 3.22, -5.55);
+    pushBox(stDark, 0.124, 0.045, 1.24, 2.20, 3.04, -5.55);
+    pushBox(stIron, 0.24, 0.035, 0.035, 2.30, 3.71, -5.55);
+    pushGeo(stGlow, new THREE.SphereGeometry(0.065, 8, 6), 2.40, 3.67, -5.55);
+
+    // 3h. Three-sided two-rail wooden safety railings (rear + both platform ends)
+    pushBox(stWood, 0.10, 0.08, 13.80, -3.66, 2.54, 0);
+    pushBox(stWood, 0.07, 0.06, 13.76, -3.66, 2.08, 0);
+    for (let z = -6.86; z <= 6.87; z += 1.715) {
+      pushBox(stDark, 0.09, 0.96, 0.09, -3.66, 2.09, z);
+    }
+    for (const endZ of [-6.86, 6.86]) {
+      pushBox(stWood, 7.20, 0.08, 0.10, -0.10, 2.54, endZ);
+      pushBox(stWood, 7.16, 0.06, 0.07, -0.10, 2.08, endZ);
+      for (const rx of [-1.85, 0.0, 1.85, 3.50]) {
+        pushBox(stDark, 0.09, 0.96, 0.09, rx, 2.09, endZ);
+      }
     }
 
     for (const [b, m] of [
