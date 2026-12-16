@@ -19,10 +19,12 @@ export class OceanTrainApp {
     this.skyScene = new THREE.Scene();
     this.clock = new THREE.Clock();
 
-    this.qualityIndex = 0;
-    this.quality = CONFIG.qualityPresets[0];
-
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.gpuName = detectGPUName(this.renderer);
+    const isIntegratedGPU = /intel|uhd|iris|hd graphics|swiftshader|llvmpipe/i.test(this.gpuName);
+    this.qualityIndex = isIntegratedGPU ? 1 : 0;
+    this.quality = CONFIG.qualityPresets[this.qualityIndex];
+
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.dprCap));
     this.renderer.shadowMap.enabled = true;
@@ -30,8 +32,6 @@ export class OceanTrainApp {
     this.renderer.info.autoReset = false;
     this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
-
-    this.gpuName = detectGPUName(this.renderer);
     this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 1200);
     this.refCamera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 1200);
 
@@ -48,7 +48,7 @@ export class OceanTrainApp {
     this.timeOfDay = CONFIG.timePresets.sunset;
     this.timeDir = 1;
     this.lastEnvTimeOfDay = -1.0;
-    this._pendingPmremUpdate = false;
+    this._envUpdateStep = -1; // -1 idle, 0..5 render 1 cubemap face/frame, 6 commit PMREM
     this._shadowNeedsInit = true;
     this._poleShadowActive = false;
     this._lastShadowLightDir = new THREE.Vector3();
@@ -268,10 +268,25 @@ export class OceanTrainApp {
   }
 
   captureEnvironmentCubemap() {
+    this._envUpdateStep = -1;
     this.skyMat.uniforms.uIsEnvPass.value = 1.0;
     this.envCubeCamera.update(this.renderer, this.skyScene);
     this.skyMat.uniforms.uIsEnvPass.value = 0.0;
     this.lastEnvTimeOfDay = this.timeOfDay;
+  }
+
+  stepEnvironmentCubemapFace(faceIdx) {
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevShadow = this.renderer.shadowMap.enabled;
+    this.renderer.shadowMap.enabled = false;
+    this.envCubeCamera.updateMatrixWorld();
+    this.envCubeRT.texture.generateMipmaps = (faceIdx === 5);
+    this.skyMat.uniforms.uIsEnvPass.value = 1.0;
+    this.renderer.setRenderTarget(this.envCubeRT, faceIdx);
+    this.renderer.render(this.skyScene, this.envCubeCamera.children[faceIdx]);
+    this.skyMat.uniforms.uIsEnvPass.value = 0.0;
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.shadowMap.enabled = prevShadow;
   }
 
   commitEnvironmentPMREM() {
@@ -279,14 +294,15 @@ export class OceanTrainApp {
     if (this.currentPmremRT) this.currentPmremRT.dispose();
     this.currentPmremRT = nextPmremRT;
     this.scene.environment = nextPmremRT.texture;
-    this._pendingPmremUpdate = false;
+    this.lastEnvTimeOfDay = this.timeOfDay;
+    this._envUpdateStep = -1;
   }
 
   updateEnvironmentReflection(staggered = false) {
-    this.captureEnvironmentCubemap();
     if (staggered) {
-      this._pendingPmremUpdate = true;
+      if (this._envUpdateStep < 0) this._envUpdateStep = 0;
     } else {
+      this.captureEnvironmentCubemap();
       this.commitEnvironmentPMREM();
     }
   }
@@ -693,7 +709,10 @@ export class OceanTrainApp {
       this.updateHUDButtons();
     }
 
-    if (this._pendingPmremUpdate) {
+    if (this._envUpdateStep >= 0 && this._envUpdateStep < 6) {
+      this.stepEnvironmentCubemapFace(this._envUpdateStep);
+      this._envUpdateStep++;
+    } else if (this._envUpdateStep === 6) {
       this.commitEnvironmentPMREM();
     } else if (this.autoTimeFlow && Math.abs(this.timeOfDay - this.lastEnvTimeOfDay) >= CONFIG.rendering.envUpdateThreshold) {
       this.updateEnvironmentReflection(true);

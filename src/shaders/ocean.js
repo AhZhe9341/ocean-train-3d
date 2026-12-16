@@ -138,16 +138,16 @@ export const WATER_FRAG = /* glsl */ `
     return web * smoothstep(0.28, 0.78, breakup);
   }
 
-  // 8-octave analytical directional wavelets with smooth exp(sin-1) crests & Nyquist distance filtering
+  // 6-octave analytical directional wavelets with smooth exp(sin-1) crests & Nyquist distance filtering
   vec2 computeOceanSlope(vec2 pos, float dist) {
     vec2 slope = vec2(0.0);
     vec2 p = pos;
     float freq = 0.22;
-    float amp = 0.072;
+    float amp = 0.076;
     float speed = 0.92;
     float angle = 0.34;
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 6; i++) {
       float nyquist = 1.0 - smoothstep(16.0 / max(freq, 0.05), 54.0 / max(freq, 0.05), dist);
       if (nyquist < 0.01) break;
 

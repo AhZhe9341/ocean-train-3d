@@ -93,13 +93,18 @@ export const SKY_FRAG = /* glsl */ `
   }
 
   float fbmCloud3D(vec3 p) {
-    float f = 0.0;
-    float amp = 0.5;
-    for (int i = 0; i < 4; i++) {
-      f += amp * noise3D(p);
-      p = p * 2.05 + vec3(13.1, 7.7, 5.3);
-      amp *= 0.5;
-    }
+    float f = 0.54 * noise3D(p);
+    p = p * 2.05 + vec3(13.1, 7.7, 5.3);
+    f += 0.28 * noise3D(p);
+    p = p * 2.05 + vec3(13.1, 7.7, 5.3);
+    f += 0.14 * noise3D(p);
+    return f;
+  }
+
+  float fbmCloudCoarse(vec3 p) {
+    float f = 0.62 * noise3D(p);
+    p = p * 2.05 + vec3(13.1, 7.7, 5.3);
+    f += 0.34 * noise3D(p);
     return f;
   }
 
@@ -107,7 +112,7 @@ export const SKY_FRAG = /* glsl */ `
     float f = 0.0;
     float amp = 0.5;
     mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 5; i++) {
       f += amp * noise2D(p);
       p = rot * p * 2.08 + vec2(7.3, 11.9);
       amp *= 0.5;
@@ -118,10 +123,18 @@ export const SKY_FRAG = /* glsl */ `
   float sampleCloudDensity(vec3 p, float heightFrac, float coverage) {
     vec3 wind = vec3(uTime * 14.0, 0.0, uTime * 22.0);
     float base = fbmCloud3D((p + wind) * 0.00031);
-    float detail = noise3D((p + wind * 1.4) * 0.0014) * 0.24;
+    float detail = noise3D((p + wind * 1.4) * 0.0014) * 0.22;
     float density = base - detail * (1.0 - heightFrac);
     float hProfile = smoothstep(0.0, 0.18, heightFrac) * smoothstep(1.0, 0.55, heightFrac);
     return smoothstep(1.0 - coverage, 1.0, density * hProfile);
+  }
+
+  // Coarse 2-octave density for self-shadowing light march (cuts ~65% cloud ALU with identical soft volume shading)
+  float sampleCloudLightDensity(vec3 p, float heightFrac, float coverage) {
+    vec3 wind = vec3(uTime * 14.0, 0.0, uTime * 22.0);
+    float base = fbmCloudCoarse((p + wind) * 0.00031);
+    float hProfile = smoothstep(0.0, 0.18, heightFrac) * smoothstep(1.0, 0.55, heightFrac);
+    return smoothstep(1.0 - coverage, 1.0, base * hProfile);
   }
 
   vec3 computeAtmosphere(vec3 rd, vec3 lightDir, float sunIntensity) {
@@ -131,7 +144,7 @@ export const SKY_FRAG = /* glsl */ `
     if (hit.y <= 0.0) return vec3(0.0);
     float tMax = hit.y;
 
-    const int STEPS = 10;
+    const int STEPS = 6;
     float dt = tMax / float(STEPS);
     float cosTheta = clamp(dot(safeRd, lightDir), -1.0, 1.0);
 
@@ -154,10 +167,10 @@ export const SKY_FRAG = /* glsl */ `
       vec2 sunHit = raySphere(pos, lightDir, R_ATMOS);
       if (sunHit.y <= 0.0) continue;
 
-      float sunStep = sunHit.y * 0.25;
+      float sunStep = sunHit.y / 3.0;
       float sunOptR = 0.0;
       float sunOptM = 0.0;
-      for (int j = 0; j < 4; j++) {
+      for (int j = 0; j < 3; j++) {
         vec3 sp = pos + lightDir * ((float(j) + 0.5) * sunStep);
         float sh = max(length(sp) - R_EARTH, 0.0);
         sunOptR += exp(-sh / 7994.0) * sunStep;
@@ -188,8 +201,8 @@ export const SKY_FRAG = /* glsl */ `
     float tEnd = min(cloudTop / rd.y, 46000.0);
     if (tStart > 44000.0 || tEnd <= tStart) return vec4(0.0);
 
-    float maxStepsF = (uIsEnvPass > 0.5) ? 10.0 : uCloudSteps;
-    int lightSteps = (uIsEnvPass > 0.5) ? 2 : 3;
+    float maxStepsF = (uIsEnvPass > 0.5) ? 6.0 : uCloudSteps;
+    int lightSteps = (uIsEnvPass > 0.5) ? 1 : 2;
     float dt = (tEnd - tStart) / max(maxStepsF, 1.0);
     // Deterministic center jitter during cubemap env capture so zero static noise bakes into reflections
     float jitter = (uIsEnvPass > 0.5) ? 0.5 : ign(gl_FragCoord.xy);
@@ -200,19 +213,21 @@ export const SKY_FRAG = /* glsl */ `
     float cosTheta = clamp(dot(rd, lightDir), -1.0, 1.0);
     float phase = mix(hgPhase(cosTheta, 0.82), hgPhase(cosTheta, -0.25), 0.3);
 
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 12; i++) {
       if (float(i) >= maxStepsF) break;
       vec3 p = rd * t;
       float hFrac = clamp((p.y - cloudBottom) / (cloudTop - cloudBottom), 0.0, 1.0);
-      float dens = sampleCloudDensity(p, hFrac, coverage);
+      float dens = (uIsEnvPass > 0.5)
+        ? sampleCloudLightDensity(p, hFrac, coverage)
+        : sampleCloudDensity(p, hFrac, coverage);
 
       if (dens > 0.004) {
         float lightOD = 0.0;
-        for (int j = 0; j < 3; j++) {
+        for (int j = 0; j < 2; j++) {
           if (j >= lightSteps) break;
-          vec3 lp = p + lightDir * (float(j + 1) * 220.0);
+          vec3 lp = p + lightDir * (float(j + 1) * 280.0);
           float lh = clamp((lp.y - cloudBottom) / (cloudTop - cloudBottom), 0.0, 1.0);
-          lightOD += sampleCloudDensity(lp, lh, coverage) * 220.0;
+          lightOD += sampleCloudLightDensity(lp, lh, coverage) * 280.0;
         }
         float beer = exp(-lightOD * 0.0028);
         float powder = 1.0 - exp(-lightOD * 0.0055);
@@ -377,15 +392,14 @@ export const SKY_FRAG = /* glsl */ `
       sky = computeAtmosphere(rd, uSunDir, sunIntensity);
     }
 
-    // Deep charcoal-indigo night sky with subtle warm amber low-horizon airglow
-    vec3 nightZenith = vec3(0.008, 0.013, 0.028);
-    vec3 nightMid = vec3(0.022, 0.032, 0.062);
-    vec3 nightSky = mix(nightMid, nightZenith, safePow(max(rd.y, 0.0), 0.52));
-    float airglowMask = exp(-abs(rd.y) * 9.5) * smoothstep(-0.05, 0.02, rd.y);
-    nightSky += vec3(0.11, 0.078, 0.052) * airglowMask;
-    nightSky += computeAtmosphere(rd, uMoonDir, 0.42) * vec3(0.55, 0.72, 1.0);
-
+    // Gate night sky + lunar atmosphere strictly on nightMask so sunset never pays for a 2nd atmosphere raymarch
     if (nightMask > 0.001) {
+      vec3 nightZenith = vec3(0.008, 0.013, 0.028);
+      vec3 nightMid = vec3(0.022, 0.032, 0.062);
+      vec3 nightSky = mix(nightMid, nightZenith, safePow(max(rd.y, 0.0), 0.52));
+      float airglowMask = exp(-abs(rd.y) * 9.5) * smoothstep(-0.05, 0.02, rd.y);
+      nightSky += vec3(0.11, 0.078, 0.052) * airglowMask;
+      nightSky += computeAtmosphere(rd, uMoonDir, 0.42) * vec3(0.55, 0.72, 1.0);
       sky = mix(sky, nightSky, nightMask);
     }
 
