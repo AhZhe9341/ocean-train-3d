@@ -67,6 +67,7 @@ export const WATER_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uDistance;
   uniform float uSpeedNorm;
+  uniform float uNightMask;
   uniform float uCameraNear;
   uniform float uCameraFar;
   uniform vec3 uWaterLightDir;
@@ -105,6 +106,24 @@ export const WATER_FRAG = /* glsl */ `
       mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
       u.y
     );
+  }
+
+  // Organic circular bioluminescent plankton pinpoint layer (strictly bounded inside cell, zero square tiles)
+  float bioSparkleLayer(vec2 p, float t) {
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    float rnd = hash21(cell + vec2(13.7, 29.1));
+    if (rnd < 0.72) return 0.0;
+
+    vec2 jitter = vec2(
+      hash21(cell + vec2(41.3, 17.9)),
+      hash21(cell + vec2(73.1, 53.7))
+    ) * 0.56 + 0.22;
+    float d = length(f - jitter);
+    float radius = mix(0.055, 0.115, hash21(cell + vec2(91.7, 7.3)));
+    float dotGlow = exp(-d * d / max(radius * radius, 1e-4)) * smoothstep(0.21, 0.05, d);
+    float twinkle = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * (2.6 + rnd * 3.4) + rnd * 47.0));
+    return dotGlow * twinkle;
   }
 
   // High-frequency organic cellular foam webbing (clear dark water shows through lace holes)
@@ -182,6 +201,7 @@ export const WATER_FRAG = /* glsl */ `
     // Two-layer physically grounded rear ocean wake (zero blurry milky-white stripes)
     float wakeFactor = smoothstep(0.02, 0.35, uSpeedNorm);
     float wakeFoam = 0.0;
+    float bioGlow = 0.0;
     if (wakeFactor > 0.001 && abs(vWorldPos.x) < 16.0 && vWorldPos.z > -32.0 && vWorldPos.z < 64.0) {
       float absX = abs(vWorldPos.x);
       float signX = vWorldPos.x >= 0.0 ? 1.0 : -1.0;
@@ -221,6 +241,33 @@ export const WATER_FRAG = /* glsl */ `
         float lace = cellularLace(foamUvA) * 0.68 + cellularLace(foamUvB) * 0.52;
         float crispLace = smoothstep(0.56, 0.84, lace * (0.65 + 0.55 * innerMask));
         wakeFoam = crispLace * clamp(innerMask * 1.15, 0.0, 0.76) * wakeFactor;
+
+        // Subtle night bioluminescent "Blue Tears" phytoplankton stirred by rail wheels
+        if (uNightMask > 0.05) {
+          vec2 bioBase = vec2(vWorldPos.x, vWorldPos.z - uDistance * 0.76);
+          vec2 flowWarp = vec2(
+            valueNoise(bioBase * 1.35 + vec2(1.7, uTime * 0.42)),
+            valueNoise(bioBase * 1.35 + vec2(6.3, -uTime * 0.36))
+          ) - 0.5;
+          vec2 warped = bioBase + flowWarp * 0.42;
+
+          // Smooth silk-like bioluminescent filaments hugging turbulent foam lace
+          float eddy = valueNoise(warped * 2.4 + vec2(0.0, uTime * 0.55));
+          float fineMist = valueNoise(warped * 5.2 - vec2(uTime * 0.25, uTime * 0.40));
+          float softRibbon = smoothstep(0.32, 0.84, eddy * 0.65 + fineMist * 0.35) * (0.28 + 0.72 * crispLace);
+
+          // Fine circular pinpoint plankton motes (2 rotated isotropic scales, Nyquist-faded with distance)
+          float moteFade = 1.0 - smoothstep(10.0, 34.0, dist);
+          float sparkle = 0.0;
+          if (moteFade > 0.01) {
+            mat2 rotBio = mat2(0.80, 0.60, -0.60, 0.80);
+            vec2 p1 = warped * 7.5 + vec2(0.0, uTime * 0.28);
+            vec2 p2 = rotBio * (warped * 11.5) + vec2(3.1, -uTime * 0.22);
+            sparkle = (bioSparkleLayer(p1, uTime) * 0.85 + bioSparkleLayer(p2, uTime * 1.15) * 0.65) * moteFade;
+          }
+
+          bioGlow = (softRibbon * 0.52 + sparkle * 0.95) * clamp(innerMask * 1.15, 0.0, 1.0) * wakeFactor * uNightMask;
+        }
       }
     }
 
@@ -365,6 +412,10 @@ export const WATER_FRAG = /* glsl */ `
     vec3 foamCol = mix(uSkyHorizonColor * 0.88 + uSunColor * 0.18, vec3(0.86, 0.88, 0.92), 0.32);
     float totalFoam = max(wakeFoam, contactFoam);
     color = mix(color, foamCol, clamp(totalFoam, 0.0, 0.72));
+    if (bioGlow > 0.001) {
+      vec3 bioCol = mix(vec3(0.04, 0.42, 0.96), vec3(0.22, 0.86, 1.35), clamp(bioGlow * 0.85, 0.0, 1.0));
+      color += bioCol * bioGlow;
+    }
 
     float horizonFog = 1.0 - exp(-safePow(dist * 0.0020, 1.55));
     color = mix(color, uSkyHorizonColor, clamp(horizonFog, 0.0, 1.0));
