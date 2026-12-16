@@ -1,0 +1,244 @@
+// --- 1.5 Physically Realistic Micro-Droplet Window Refraction (1:1 Metric Aspect, Zero White Donuts) ---
+export const WINDOW_GLASS_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform sampler2D uSceneTex;
+  uniform vec2 uResolution;
+  uniform float uTime;
+  uniform float uDistance;
+  uniform float uSpeedNorm;
+  uniform vec3 uSunColor;
+  uniform vec3 uInteriorLampColor;
+
+  varying vec2 vUv;
+  varying vec2 vWindowPos; // True metric coordinates in meters (x: 0..13.8m, y: 0..1.48m)
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+  }
+
+  // Physical spherical-cap micro-droplet layer in 1:1 metric space (3mm - 9mm radius)
+  // Returns vec4(refractOffset.xy, specularHighlight, lowerMicroShadow)
+  vec4 microDropLayer(vec2 posM, float cellSizeM, float density, float minR, float maxR, bool gliding) {
+    vec2 uv = posM / cellSizeM;
+    if (gliding) {
+      // Gentle downward slide angled backward (+Z) by train airflow speed
+      uv.y += uTime * mix(0.20, 0.36, uSpeedNorm);
+      uv.x -= uDistance * 0.042;
+    }
+
+    vec2 cell = floor(uv);
+    vec2 frac = fract(uv) - 0.5;
+    float rnd = hash12(cell);
+    if (rnd > density) return vec4(0.0);
+
+    vec2 jitter = (hash22(cell + 19.3) - 0.5) * 0.56;
+    if (gliding) {
+      float wiggle = sin(uTime * 0.85 + rnd * 18.0) * 0.08;
+      jitter.x += wiggle;
+    }
+
+    vec2 deltaM = (frac - jitter) * cellSizeM;
+    float radiusM = mix(minR, maxR, hash12(cell + 43.1));
+
+    // Slight tear-drop elongation along gravity for gliding beads
+    vec2 shapeDelta = deltaM;
+    if (gliding && shapeDelta.y > 0.0) shapeDelta.y *= 0.72;
+    float r = length(shapeDelta);
+
+    vec2 refractOff = vec2(0.0);
+    float spec = 0.0;
+    float shadow = 0.0;
+
+    if (r < radiusM) {
+      vec2 n2 = shapeDelta / max(radiusM, 1e-4);
+      float nz = sqrt(max(0.0, 1.0 - dot(n2, n2)));
+      vec3 dropN = normalize(vec3(n2.x, n2.y, nz));
+      float edgeSoft = smoothstep(radiusM, radiusM * 0.84, r);
+
+      refractOff = -n2 * 0.011 * edgeSoft;
+
+      // Pinpoint directional specular highlight on upper sky-facing edge ONLY (NO 360 white ring)
+      vec3 lightHalf = normalize(vec3(0.28, 0.76, 0.58));
+      spec = safePow(max(dot(dropN, lightHalf), 0.0), 48.0) * 0.52 * edgeSoft;
+
+      // Delicate internal micro-shadow along lower opposite crescent
+      float lowerCrescent = smoothstep(0.15, 0.88, -n2.y) * smoothstep(0.35, 0.92, r / radiusM);
+      shadow = lowerCrescent * 0.16 * edgeSoft;
+    } else if (gliding) {
+      // Refraction-only glossy wet trail behind gliding droplet (ZERO milky white overlay)
+      vec2 trailVec = deltaM;
+      float trailSlopeX = -0.35 * uSpeedNorm;
+      float along = trailVec.y;
+      if (along > 0.0 && along < radiusM * 5.2) {
+        float perp = trailVec.x - along * trailSlopeX;
+        float trailW = radiusM * mix(0.42, 0.12, along / (radiusM * 5.2));
+        float tMask = smoothstep(trailW, 0.0, abs(perp)) * (1.0 - along / (radiusM * 5.2));
+        refractOff = vec2(perp / max(trailW, 1e-4), 0.15) * tMask * 0.0025;
+      }
+    }
+
+    return vec4(refractOff, spec, shadow);
+  }
+
+  void main() {
+    vec2 screenUV = gl_FragCoord.xy / max(uResolution, vec2(1.0));
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 N = normalize(vNormal);
+
+    // Keep center of panoramic glass crystal clear; concentrate tiny static beads near top/bottom sill
+    float sillProximity = max(smoothstep(0.26, 0.0, vWindowPos.y), smoothstep(1.26, 1.48, vWindowPos.y));
+    float staticDensity = mix(0.09, 0.32, sillProximity);
+
+    vec4 dStatic = microDropLayer(vWindowPos, 0.052, staticDensity, 0.0028, 0.0058, false);
+    vec4 dGlide  = microDropLayer(vWindowPos + vec2(3.7, 1.1), 0.115, 0.16, 0.0045, 0.0086, true);
+
+    vec2 refractShift = dStatic.xy + dGlide.xy;
+    float pinpointSpec = dStatic.z + dGlide.z;
+    float microShadow = clamp(dStatic.w + dGlide.w, 0.0, 0.22);
+
+    // True screen-space refraction with ultra-subtle chromatic dispersion
+    vec2 uvR = clamp(screenUV + refractShift * 1.07, 0.002, 0.998);
+    vec2 uvG = clamp(screenUV + refractShift,        0.002, 0.998);
+    vec2 uvB = clamp(screenUV + refractShift * 0.93, 0.002, 0.998);
+
+    vec3 refractedScene = vec3(
+      texture2D(uSceneTex, uvR).r,
+      texture2D(uSceneTex, uvG).g,
+      texture2D(uSceneTex, uvB).b
+    );
+    refractedScene = clamp(refractedScene, vec3(0.0), vec3(24.0));
+
+    // Delicate lower crescent micro-shadow inside beads
+    refractedScene *= (1.0 - microShadow);
+
+    // Very light condensation only within 6cm of bottom/top mahogany window sill
+    float sillMist = max(smoothstep(0.06, 0.0, vWindowPos.y), smoothstep(1.42, 1.48, vWindowPos.y)) * 0.11;
+    vec3 mistCol = mix(uSunColor, vec3(0.75, 0.82, 0.90), 0.5) * sillMist;
+
+    // Grazing-angle Schlick Fresnel reflection
+    float NdotV = clamp(dot(N, V), 0.0, 1.0);
+    float fresnel = 0.02 + 0.98 * safePow(1.0 - NdotV, 5.0);
+    vec3 glassReflect = mix(uInteriorLampColor * 0.16, uSunColor * 0.28, 0.55) * fresnel;
+
+    vec3 specCol = mix(uSunColor, vec3(1.0, 0.98, 0.94), 0.45) * pinpointSpec;
+    vec3 finalCol = mix(refractedScene, refractedScene * 0.94 + mistCol, sillMist) + glassReflect + specCol;
+
+    gl_FragColor = vec4(clamp(finalCol, vec3(0.0), vec3(24.0)), 1.0);
+  }
+`;
+
+// --- 1.6 Volumetric God Rays, Dust Motes & Soft Fresnel Volumetric Light Beams ---
+export const GOD_RAYS_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform float uTime;
+  uniform vec3 uSunColor;
+  uniform float uIntensity;
+
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  void main() {
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float NdotV = clamp(abs(dot(normalize(vNormal), V)), 0.0, 1.0);
+    float edgeFade = safePow(NdotV, 1.8);
+    float lengthFade = smoothstep(0.0, 0.16, vUv.y) * safePow(1.0 - clamp(vUv.y, 0.0, 1.0), 1.85);
+    float shimmer = 0.86 + 0.14 * sin(vUv.x * 18.0 + uTime * 0.6) * cos(vUv.y * 9.0 - uTime * 0.35);
+
+    float alpha = clamp(edgeFade * lengthFade * shimmer * uIntensity * 0.14, 0.0, 0.42);
+    gl_FragColor = vec4(clamp(uSunColor * 1.35, vec3(0.0), vec3(12.0)), alpha);
+  }
+`;
+
+export const LIGHTHOUSE_BEAM_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform vec3 uBeamColor;
+  uniform float uIntensity;
+
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  void main() {
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float NdotV = clamp(abs(dot(normalize(vNormal), V)), 0.0, 1.0);
+    float edge = smoothstep(0.08, 1.0, NdotV);
+    float softEdge = safePow(edge, 2.1);
+    float u = clamp(vUv.y, 0.0, 1.0);
+    float tipFade = smoothstep(0.0, 0.035, u) * exp(-u * 1.65) * safePow(1.0 - u, 1.35);
+    float coreBoost = 1.0 + 0.55 * safePow(NdotV, 5.0) * exp(-u * 2.4);
+    float alpha = clamp(softEdge * tipFade * uIntensity, 0.0, 0.62);
+    gl_FragColor = vec4(clamp(uBeamColor * coreBoost, vec3(0.0), vec3(12.0)), alpha);
+  }
+`;
+
+export const DUST_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uPixelRatio;
+
+  attribute float aScale;
+  attribute float aPhase;
+
+  varying float vAlpha;
+
+  void main() {
+    vec3 p = position;
+    p.x += sin(uTime * 0.35 + aPhase) * 0.11;
+    p.y += cos(uTime * 0.28 + aPhase * 1.3) * 0.08;
+    p.z += sin(uTime * 0.22 + aPhase * 0.7) * 0.13;
+
+    vec4 worldPos = modelMatrix * vec4(p, 1.0);
+    vec4 mvPos = viewMatrix * worldPos;
+
+    float inSunbeam = smoothstep(-0.45, 0.95, worldPos.x) * smoothstep(0.65, 1.65, worldPos.y);
+    float twinkle = 0.55 + 0.45 * sin(uTime * 1.8 + aPhase * 4.0);
+    vAlpha = inSunbeam * twinkle;
+
+    gl_PointSize = clamp(aScale * uPixelRatio * (17.0 / max(-mvPos.z, 0.5)), 1.4, 10.0);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+export const DUST_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform vec3 uSunColor;
+  uniform float uSunIntensity;
+  varying float vAlpha;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    float softDisk = safePow(1.0 - d * 2.0, 2.2);
+    gl_FragColor = vec4(clamp(uSunColor * 1.8, vec3(0.0), vec3(12.0)), clamp(softDisk * vAlpha * 0.68 * uSunIntensity, 0.0, 1.0));
+  }
+`;

@@ -1,0 +1,18 @@
+{
+  "name": "ocean-train-3d",
+  "private": true,
+  "version": "1.0.0",
+  "description": "海上列车 · Ocean Train 3D (Route A 极致写真版)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.165.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

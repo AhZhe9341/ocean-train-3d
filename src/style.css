@@ -1,0 +1,287 @@
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #090c14;
+  color: #f6e8d8;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+#canvas-container {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  touch-action: none;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.font-serif-sc {
+  font-family: "Songti SC", "Noto Serif SC", "STSong", Georgia, serif;
+}
+
+/* Zero backdrop-filter: blur() on all HUD elements to avoid Chromium WebGL compositor readback stalls */
+.glass-pill {
+  background: rgba(11, 14, 22, 0.78);
+  border: 1px solid rgba(255, 222, 184, 0.24);
+  color: rgba(246, 232, 216, 0.88);
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.glass-pill:hover {
+  background: rgba(24, 29, 44, 0.90);
+  border-color: rgba(255, 214, 168, 0.58);
+  color: #fff6eb;
+}
+
+.glass-pill.active {
+  background: rgba(138, 80, 40, 0.62);
+  border-color: rgba(255, 200, 148, 0.82);
+  color: #ffebd4;
+  box-shadow: 0 0 12px rgba(255, 168, 102, 0.24);
+}
+
+.glass-pill:focus-visible,
+#entry-btn:focus-visible {
+  outline: 2px solid #ffd4a6;
+  outline-offset: 2px;
+}
+
+/* Entry Overlay */
+#entry-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  cursor: pointer;
+  color: #f8efe6;
+  background: radial-gradient(circle at center, rgba(16, 18, 28, 0.44) 0%, rgba(7, 9, 16, 0.88) 100%);
+  transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.entry-title {
+  font-size: clamp(2rem, 5vw, 3.2rem);
+  font-weight: 300;
+  letter-spacing: 0.38em;
+  padding-left: 0.38em;
+  margin-bottom: 12px;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.76);
+}
+
+.entry-sub {
+  font-size: clamp(0.75rem, 1.8vw, 0.88rem);
+  letter-spacing: 0.20em;
+  color: rgba(246, 227, 206, 0.84);
+  margin-bottom: 30px;
+  font-weight: 300;
+}
+
+#entry-btn {
+  padding: 12px 32px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 220, 180, 0.58);
+  background: rgba(20, 23, 34, 0.82);
+  color: #ffebd4;
+  font-size: 12px;
+  letter-spacing: 0.26em;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+  animation: subtlePulse 3.2s ease-in-out infinite;
+}
+
+.entry-tips {
+  margin-top: 28px;
+  font-size: 11px;
+  letter-spacing: 0.13em;
+  color: rgba(240, 222, 203, 0.66);
+  max-width: 580px;
+  line-height: 1.8;
+}
+
+@keyframes subtlePulse {
+  0%, 100% { opacity: 0.84; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.025); }
+}
+
+/* Telemetry Panel */
+#telemetry-panel {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 25;
+  border-radius: 12px;
+  padding: 12px 15px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  min-width: 268px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58);
+  pointer-events: none;
+}
+
+.tel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 220, 180, 0.2);
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+}
+
+.tel-title {
+  letter-spacing: 0.14em;
+  color: #ffd4a6;
+  font-weight: 600;
+}
+
+.tel-ok { color: #6ee7b7; }
+.tel-warn { color: #fca5a5; }
+
+.tel-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  font-size: 10.5px;
+}
+
+.tel-label { color: rgba(246, 232, 216, 0.58); }
+.tel-val { text-align: right; color: rgba(246, 232, 216, 0.95); }
+
+/* Contextual Gaze Hint */
+#gaze-hint {
+  position: fixed;
+  bottom: 74px;
+  left: 50%;
+  transform: translate(-50%, 8px);
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+#gaze-hint-pill {
+  padding: 6px 18px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.15em;
+  color: rgba(255, 242, 228, 0.94);
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Bottom HUD Bar */
+#hud-bar {
+  position: fixed;
+  bottom: 14px;
+  left: 16px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
+.hud-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hud-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#hud-status {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(246, 232, 216, 0.82);
+  pointer-events: none;
+}
+
+/* Mobile Coarse-Pointer Touch D-Pad */
+#touch-pad {
+  display: none;
+  position: fixed;
+  left: 16px;
+  bottom: 68px;
+  z-index: 22;
+  grid-template-columns: repeat(3, 46px);
+  gap: 6px;
+}
+
+#touch-pad button {
+  height: 46px;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #fff2e4;
+  cursor: pointer;
+  touch-action: none;
+}
+
+@media (pointer: coarse) {
+  #touch-pad { display: grid; }
+}
+
+@media (max-width: 860px) {
+  .hud-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 2px;
+  }
+  .hud-btn { flex: none; }
+  #hud-status { display: none; }
+}
+
+.hidden { display: none !important; }
+.photo-hidden { opacity: 0 !important; pointer-events: none !important; }
+
+#error-box {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: rgba(69, 10, 10, 0.92);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fee2e2;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  max-width: 520px;
+  text-align: center;
+}

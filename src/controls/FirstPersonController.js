@@ -1,0 +1,344 @@
+import * as THREE from 'three';
+
+export class FirstPersonController {
+  constructor(camera, domElement) {
+    this.camera = camera;
+    this.domElement = domElement;
+
+    this.playerPos = new THREE.Vector3(-0.18, 1.94, 1.8);
+    this.velocity = new THREE.Vector3();
+    this.yaw = -Math.PI * 0.42;
+    this.pitch = -0.05;
+
+    this.isWindowGaze = false;
+    this.isSitting = false;
+    this.gazeAnchorPos = new THREE.Vector3();
+    this.gazeBaseYaw = -Math.PI * 0.5;
+    this.gazeYawOffset = 0;
+    this.gazePitch = -0.06;
+    this.sitAnchorPos = new THREE.Vector3();
+    this.savedStandingYaw = this.yaw;
+    this.savedStandingPos = this.playerPos.clone();
+
+    this.keys = new Set();
+    this.isPointerLocked = false;
+    this.pointerLockBlocked = !!navigator.webdriver;
+    this.isDragging = false;
+    this.touchId = null;
+    this.lastMouseX = 0;
+    this.lastMouseY = 0;
+    this.stepCycle = 0;
+    this.lastStepPhase = 0;
+
+    this.reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.windowCenters = [-4.8, -2.4, 0.0, 2.4, 4.8];
+    this.onStateChange = null;
+    this.onFootstep = null;
+    this.isInputBlocked = null;
+
+    this._forward = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+    this._moveDir = new THREE.Vector3();
+    this._zero = new THREE.Vector3();
+    this._targetPos = new THREE.Vector3();
+    this._state = {
+      isWindowGaze: false,
+      isSitting: false,
+      isOnDeck: false,
+      deckFactor: 0,
+      windowProximity: 0,
+      pitch: 0,
+    };
+
+    this.camera.rotation.order = 'YXZ';
+    this.camera.position.copy(this.playerPos);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+
+    this.bindEvents();
+  }
+
+  requestLock() {
+    if (navigator.webdriver || this.pointerLockBlocked || document.pointerLockElement === this.domElement) return;
+    if (typeof this.domElement.requestPointerLock !== 'function') {
+      this.pointerLockBlocked = true;
+      return;
+    }
+    try {
+      const lockPromise = this.domElement.requestPointerLock();
+      if (lockPromise && typeof lockPromise.catch === 'function') {
+        lockPromise.catch(() => { this.pointerLockBlocked = true; });
+      }
+    } catch {
+      this.pointerLockBlocked = true;
+    }
+  }
+
+  toggleWindowGaze() {
+    if (this.isSitting) {
+      this.isSitting = false;
+      this.playerPos.copy(this.savedStandingPos);
+    }
+    this.isWindowGaze = !this.isWindowGaze;
+    if (this.isWindowGaze) {
+      this.savedStandingYaw = this.yaw;
+      const onDeck = this.playerPos.z >= 7.1;
+
+      if (onDeck) {
+        const lookX = -Math.sin(this.yaw);
+        const lookZ = -Math.cos(this.yaw);
+        if (lookZ > 0.35 || this.playerPos.z > 9.15) {
+          // Lean over rear railing facing +Z (wake & receding tracks)
+          this.gazeAnchorPos.set(THREE.MathUtils.clamp(this.playerPos.x, -0.95, 0.95), 1.92, 10.22);
+          this.gazeBaseYaw = Math.PI;
+          this.gazeYawOffset = 0;
+          this.gazePitch = -0.10;
+        } else {
+          const side = Math.abs(lookX) > 0.18 ? Math.sign(lookX) : (this.playerPos.x >= 0 ? 1 : -1);
+          this.gazeAnchorPos.set(side * 1.06, 1.92, THREE.MathUtils.clamp(this.playerPos.z, 7.8, 9.8));
+          this.gazeBaseYaw = -side * Math.PI * 0.5;
+          this.gazeYawOffset = 0;
+          this.gazePitch = -0.06;
+        }
+      } else {
+        let nearestZ = this.windowCenters[0];
+        let minDist = Infinity;
+        for (const wz of this.windowCenters) {
+          const d = Math.abs(this.playerPos.z - wz);
+          if (d < minDist) { minDist = d; nearestZ = wz; }
+        }
+        const lookX = -Math.sin(this.yaw);
+        const gazeSide = Math.abs(lookX) > 0.18 ? Math.sign(lookX) : (this.playerPos.x >= 0 ? 1 : -1);
+        this.gazeAnchorPos.set(gazeSide * 0.96, 1.92, nearestZ);
+        this.gazeBaseYaw = -gazeSide * Math.PI * 0.5;
+        this.gazeYawOffset = gazeSide * 0.12;
+        this.gazePitch = -0.05;
+      }
+    } else {
+      this.yaw = this.savedStandingYaw;
+    }
+    if (this.onStateChange) this.onStateChange();
+  }
+
+  toggleSit() {
+    // Only allow sitting inside the main carriage
+    if (!this.isSitting && this.playerPos.z > 6.2) return;
+    if (this.isWindowGaze) this.isWindowGaze = false;
+
+    this.isSitting = !this.isSitting;
+    if (this.isSitting) {
+      this.savedStandingPos.copy(this.playerPos);
+      this.savedStandingYaw = this.yaw;
+      let nearestZ = this.windowCenters[0];
+      let minDist = Infinity;
+      for (const wz of this.windowCenters) {
+        const d = Math.abs(this.playerPos.z - wz);
+        if (d < minDist) { minDist = d; nearestZ = wz; }
+      }
+      const seatSide = this.playerPos.x >= 0 ? 1 : -1;
+      this.sitAnchorPos.set(seatSide * 0.88, 1.56, nearestZ);
+      // Face across carriage toward opposite panoramic ocean window
+      this.yaw = seatSide * Math.PI * 0.5;
+      this.pitch = -0.02;
+    } else {
+      this.playerPos.copy(this.savedStandingPos);
+      this.yaw = this.savedStandingYaw;
+    }
+    if (this.onStateChange) this.onStateChange();
+  }
+
+  update(elapsed, dt, railClackImpulse, speedNorm) {
+    const smooth = 1.0 - Math.exp(-dt * 4.5);
+    const motionScale = this.reducedMotion ? 0.0 : 1.0;
+
+    // Moving with WASD while seated automatically stands up
+    if (this.isSitting && (
+      this.keys.has('KeyW') || this.keys.has('KeyS') || this.keys.has('KeyA') || this.keys.has('KeyD') ||
+      this.keys.has('ArrowUp') || this.keys.has('ArrowDown') || this.keys.has('ArrowLeft') || this.keys.has('ArrowRight')
+    )) {
+      this.toggleSit();
+    }
+
+    if (!this.isWindowGaze && !this.isSitting) {
+      this._forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      this._right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      this._moveDir.set(0, 0, 0);
+
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this._moveDir.add(this._forward);
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this._moveDir.sub(this._forward);
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this._moveDir.add(this._right);
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this._moveDir.sub(this._right);
+
+      const walkSpeed = this.keys.has('ShiftLeft') ? 2.4 : 1.60;
+      if (this._moveDir.lengthSq() > 0) {
+        this._moveDir.normalize().multiplyScalar(walkSpeed);
+        this.velocity.lerp(this._moveDir, 1.0 - Math.exp(-dt * 10.0));
+      } else {
+        this.velocity.lerp(this._zero, 1.0 - Math.exp(-dt * 9.0));
+      }
+
+      this.playerPos.addScaledVector(this.velocity, dt);
+      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -5.55, 10.12);
+
+      // Corridor collision: Main carriage (±0.52m) -> Rear open doorway (±0.38m) -> Open-air balcony (±1.02m)
+      let xLimit = 0.52;
+      if (this.playerPos.z > 6.65 && this.playerPos.z < 7.35) xLimit = 0.38;
+      else if (this.playerPos.z >= 7.35) xLimit = 1.02;
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -xLimit, xLimit);
+
+      const speedMag = this.velocity.length();
+      if (speedMag > 0.12) {
+        this.stepCycle += dt * (4.4 + speedMag * 2.1);
+        const curHalfStep = Math.floor(this.stepCycle / Math.PI);
+        if (curHalfStep !== this.lastStepPhase) {
+          this.lastStepPhase = curHalfStep;
+          if (this.onFootstep) this.onFootstep(this.playerPos.z >= 7.0);
+        }
+      }
+
+      const headBobY = Math.sin(this.stepCycle * 2.0) * 0.017 * Math.min(speedMag, 1.0) * motionScale;
+      const headBobX = Math.cos(this.stepCycle) * 0.007 * Math.min(speedMag, 1.0) * motionScale;
+      const trainSwayY = (Math.sin(elapsed * 2.4) * 0.004 * speedNorm - railClackImpulse * 0.007) * motionScale;
+
+      this._targetPos.set(
+        this.playerPos.x + headBobX,
+        1.94 + headBobY + trainSwayY,
+        this.playerPos.z
+      );
+
+      this.camera.position.lerp(this._targetPos, 1.0 - Math.exp(-dt * 12.0));
+      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.pitch, 1.0 - Math.exp(-dt * 16.0));
+      this.camera.rotation.y = this.lerpAngle(this.camera.rotation.y, this.yaw, 1.0 - Math.exp(-dt * 16.0));
+      this.camera.rotation.z = THREE.MathUtils.lerp(
+        this.camera.rotation.z,
+        Math.sin(elapsed * 1.35) * 0.0042 * speedNorm * motionScale,
+        0.1
+      );
+    } else if (this.isSitting) {
+      this._targetPos.copy(this.sitAnchorPos);
+      this._targetPos.y += (Math.sin(elapsed * 2.1) * 0.003 * speedNorm - railClackImpulse * 0.005) * motionScale;
+      this.camera.position.lerp(this._targetPos, smooth);
+      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.pitch, 1.0 - Math.exp(-dt * 14.0));
+      this.camera.rotation.y = this.lerpAngle(this.camera.rotation.y, this.yaw, 1.0 - Math.exp(-dt * 14.0));
+      this.camera.rotation.z = THREE.MathUtils.lerp(
+        this.camera.rotation.z,
+        Math.sin(elapsed * 1.3) * 0.003 * speedNorm * motionScale,
+        0.1
+      );
+    } else {
+      this._targetPos.copy(this.gazeAnchorPos);
+      this._targetPos.y += (Math.sin(elapsed * 2.1) * 0.003 * speedNorm - railClackImpulse * 0.005) * motionScale;
+      this.camera.position.lerp(this._targetPos, smooth);
+      const targetYaw = this.gazeBaseYaw + this.gazeYawOffset;
+      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.gazePitch, smooth * 1.6);
+      this.camera.rotation.y = this.lerpAngle(this.camera.rotation.y, targetYaw, smooth * 1.6);
+      this.camera.rotation.z = THREE.MathUtils.lerp(
+        this.camera.rotation.z,
+        Math.sin(elapsed * 1.2) * 0.003 * speedNorm * motionScale,
+        0.1
+      );
+    }
+
+    const deckFactor = THREE.MathUtils.smoothstep(this.camera.position.z, 6.6, 7.6);
+    this._state.isWindowGaze = this.isWindowGaze;
+    this._state.isSitting = this.isSitting;
+    this._state.isOnDeck = this.camera.position.z >= 7.0;
+    this._state.deckFactor = deckFactor;
+    this._state.windowProximity = Math.max(
+      THREE.MathUtils.clamp(Math.abs(this.camera.position.x) / 0.66, 0, 1),
+      deckFactor
+    );
+    this._state.pitch = this.camera.rotation.x;
+    return this._state;
+  }
+
+  lerpAngle(a, b, t) {
+    let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    return a + diff * t;
+  }
+
+  applyLookDelta(dx, dy) {
+    const sens = 0.0021;
+    if (!this.isWindowGaze) {
+      this.yaw -= dx * sens;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens, -Math.PI * 0.38, Math.PI * 0.38);
+    } else {
+      this.gazeYawOffset = THREE.MathUtils.clamp(this.gazeYawOffset - dx * sens * 0.85, -0.88, 0.88);
+      this.gazePitch = THREE.MathUtils.clamp(this.gazePitch - dy * sens * 0.85, -0.58, 0.48);
+    }
+  }
+
+  bindEvents() {
+    const clearInput = () => {
+      this.keys.clear();
+      this.isDragging = false;
+    };
+    window.addEventListener('keydown', (e) => {
+      if (this.isInputBlocked && this.isInputBlocked()) return;
+      this.keys.add(e.code);
+      if (e.code === 'KeyE' && !e.repeat) this.toggleWindowGaze();
+      if (e.code === 'KeyC' && !e.repeat) this.toggleSit();
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', clearInput);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearInput();
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      this.isPointerLocked = document.pointerLockElement === this.domElement;
+    });
+
+    this.domElement.addEventListener('mousedown', (e) => {
+      this.isDragging = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    });
+    window.addEventListener('mouseup', () => (this.isDragging = false));
+
+    window.addEventListener('mousemove', (e) => {
+      if (this.isPointerLocked) {
+        this.applyLookDelta(e.movementX, e.movementY);
+      } else if (this.isDragging) {
+        const dx = e.clientX - this.lastMouseX;
+        const dy = e.clientY - this.lastMouseY;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.applyLookDelta(dx * 1.3, dy * 1.3);
+      }
+    });
+
+    for (const b of document.querySelectorAll('#touch-pad button')) {
+      const stop = () => this.keys.delete(b.dataset.key);
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.keys.add(b.dataset.key);
+      });
+      for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, stop);
+    }
+
+    const lookTouch = (list) => Array.from(list).find((t) => t.identifier === this.touchId);
+    this.domElement.addEventListener('touchstart', (e) => {
+      if (!this.isDragging) {
+        const t = e.changedTouches[0];
+        this.touchId = t.identifier;
+        this.isDragging = true;
+        this.lastMouseX = t.clientX;
+        this.lastMouseY = t.clientY;
+      }
+    }, { passive: true });
+    const endLook = (e) => { if (lookTouch(e.changedTouches)) this.isDragging = false; };
+    window.addEventListener('touchend', endLook);
+    window.addEventListener('touchcancel', endLook);
+    window.addEventListener('touchmove', (e) => {
+      const t = lookTouch(e.touches);
+      if (this.isDragging && t) {
+        const dx = t.clientX - this.lastMouseX;
+        const dy = t.clientY - this.lastMouseY;
+        this.lastMouseX = t.clientX;
+        this.lastMouseY = t.clientY;
+        this.applyLookDelta(dx * 1.5, dy * 1.5);
+      }
+    }, { passive: true });
+  }
+}

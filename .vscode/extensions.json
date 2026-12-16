@@ -1,0 +1,7 @@
+{
+  "recommendations": [
+    "slevesque.shader",
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode"
+  ]
+}

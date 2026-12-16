@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>海上列车 · Ocean Train 3D (Route A 极致写真版)</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Accessible Entry Overlay -->
+  <div id="entry-overlay" role="dialog" aria-modal="true" aria-label="进入海上列车">
+    <div class="font-serif-sc entry-title">海上列车</div>
+    <div class="entry-sub">Route A 极致写真版 · 实时平面倒影 · 微透镜水珠折射 · 3D 体积云与空间声场</div>
+    <button id="entry-btn" type="button">ENTER CARRIAGE</button>
+    <div class="entry-tips">
+      WASD 漫步主厢与车尾露天观景台 · 鼠标/触屏环顾 · [E] 倚窗/凭栏 · [C] 丝绒落座<br />
+      [Q/R] 调速/海中停靠 · [1/2/3] 切换天时 · [G] 极致/平衡画质 · [H] 纯净拍照 · [P] 诊断
+    </div>
+  </div>
+
+  <!-- [P] Telemetry Panel -->
+  <div id="telemetry-panel" class="glass-pill hidden" aria-live="polite">
+    <div class="tel-header">
+      <span class="tel-title">TELEMETRY [P]</span>
+      <span id="tel-health" class="tel-ok">OK</span>
+    </div>
+    <div class="tel-grid">
+      <span class="tel-label">FPS / Frame:</span>
+      <span id="tel-fps" class="tel-val">-- / -- ms</span>
+      <span class="tel-label">Draw Calls:</span>
+      <span id="tel-calls" class="tel-val">--</span>
+      <span class="tel-label">Triangles:</span>
+      <span id="tel-tris" class="tel-val">--</span>
+      <span class="tel-label">Planar Ref RT:</span>
+      <span id="tel-ref" class="tel-val">--</span>
+      <span class="tel-label">Speed:</span>
+      <span id="tel-speed" class="tel-val">60 km/h</span>
+      <span class="tel-label">Zone:</span>
+      <span id="tel-zone" class="tel-val">复古主厢</span>
+      <span class="tel-label">Quality [G]:</span>
+      <span id="tel-quality" class="tel-val">极致 Route A</span>
+      <span class="tel-label">GPU:</span>
+      <span id="tel-gpu" class="tel-val">--</span>
+      <span class="tel-label">HDR RT Type:</span>
+      <span id="tel-hdr" class="tel-val">--</span>
+      <span class="tel-label">Shader Check:</span>
+      <span id="tel-shader" class="tel-val tel-ok">NaN-Safe</span>
+    </div>
+  </div>
+
+  <!-- Contextual Gaze Hint -->
+  <div id="gaze-hint">
+    <div id="gaze-hint-pill" class="glass-pill">按 [E] 倚窗看海</div>
+  </div>
+
+  <!-- Bottom HUD Bar -->
+  <div id="hud-bar">
+    <div class="hud-controls" role="toolbar" aria-label="海上列车控制栏">
+      <button id="btn-sunset" class="glass-pill hud-btn active" type="button" aria-pressed="true">[1] 粉金日落</button>
+      <button id="btn-twilight" class="glass-pill hud-btn" type="button" aria-pressed="false">[2] 紫罗兰暮光</button>
+      <button id="btn-moonlit" class="glass-pill hud-btn" type="button" aria-pressed="false">[3] 月光星海</button>
+      <button id="btn-gaze" class="glass-pill hud-btn" type="button" aria-pressed="false">[E] 倚窗/凭栏</button>
+      <button id="btn-sit" class="glass-pill hud-btn" type="button" aria-pressed="false">[C] 落座</button>
+      <button id="btn-speed" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Q/R] 60 km/h</button>
+      <button id="btn-flow" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Space] 天时流动</button>
+      <button id="btn-mute" class="glass-pill hud-btn active" type="button" aria-pressed="true">[M] 空间声场</button>
+      <button id="btn-quality" class="glass-pill hud-btn active" type="button" aria-pressed="true">[G] 极致</button>
+      <button id="btn-photo" class="glass-pill hud-btn" type="button" aria-pressed="false">[H] 纯净</button>
+      <button id="btn-perf" class="glass-pill hud-btn" type="button" aria-pressed="false">[P] 诊断</button>
+    </div>
+    <div id="hud-status" class="glass-pill">粉金日落 · 60 km/h · 复古主厢 · 空间声场</div>
+  </div>
+
+  <!-- Mobile Touch D-Pad -->
+  <div id="touch-pad" aria-label="移动方向键">
+    <span></span><button class="glass-pill" type="button" data-key="KeyW" aria-label="前进">▲</button><span></span>
+    <button class="glass-pill" type="button" data-key="KeyA" aria-label="左移">◀</button>
+    <button class="glass-pill" type="button" data-key="KeyS" aria-label="后退">▼</button>
+    <button class="glass-pill" type="button" data-key="KeyD" aria-label="右移">▶</button>
+  </div>
+
+  <div id="error-box" class="hidden" role="alert"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

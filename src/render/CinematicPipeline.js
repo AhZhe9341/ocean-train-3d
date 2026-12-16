@@ -1,0 +1,222 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { BOKEH_DOF_FRAG, FILM_POST_FRAG } from '../shaders/post.js';
+
+export function detectSafeHDRType(renderer) {
+  const gl = renderer.getContext();
+  const isWebGL2 = renderer.capabilities.isWebGL2;
+  if (isWebGL2 && (gl.getExtension('EXT_color_buffer_half_float') || gl.getExtension('EXT_color_buffer_float'))) {
+    return { type: THREE.HalfFloatType, label: 'WebGL2 HalfFloat' };
+  }
+  return { type: THREE.UnsignedByteType, label: 'UnsignedByte (Fallback)' };
+}
+
+export function detectGPUName(renderer) {
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      const raw = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '';
+      return raw.replace(/^ANGLE \((.*)\)$/, '$1').slice(0, 34) || 'WebGL2 GPU';
+    }
+    return (gl.getParameter(gl.RENDERER) || 'WebGL2 GPU').slice(0, 34);
+  } catch {
+    return 'Unknown GPU';
+  }
+}
+
+export class CinematicPipeline {
+  constructor(renderer, scene, glassScene, windowGlassMat, camera, qualityPreset) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.85;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.renderer = renderer;
+    this.scene = scene;
+    this.glassScene = glassScene;
+    this.windowGlassMat = windowGlassMat;
+    this.camera = camera;
+    this.quality = qualityPreset;
+
+    const size = new THREE.Vector2();
+    renderer.getSize(size);
+    const pixelRatio = renderer.getPixelRatio();
+    const rtW = Math.max(1, Math.floor(size.x * pixelRatio * qualityPreset.scale));
+    const rtH = Math.max(1, Math.floor(size.y * pixelRatio * qualityPreset.scale));
+
+    const hdrInfo = detectSafeHDRType(renderer);
+    this.hdrType = hdrInfo.type;
+    this.hdrLabel = hdrInfo.label;
+
+    // Primary HDR RenderTarget with DepthTexture
+    this.hdrRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: this.hdrType,
+      samples: 0,
+      depthTexture: new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType),
+    });
+    this.hdrRT.depthTexture.format = THREE.DepthFormat;
+
+    // Backdrop copy target for true screen-space micro-droplet window glass refraction
+    this.backdropRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: this.hdrType,
+      samples: 0,
+    });
+    this.windowGlassMat.uniforms.uSceneTex.value = this.backdropRT.texture;
+    this.windowGlassMat.uniforms.uResolution.value.set(rtW, rtH);
+
+    // Fullscreen copy pass (1 draw call to snapshot hdrRT -> backdropRT before glass overlay)
+    this.copyScene = new THREE.Scene();
+    this.copyCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.copyMat = new THREE.MeshBasicMaterial({ map: this.hdrRT.texture, depthTest: false, depthWrite: false });
+    this.copyScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.copyMat));
+
+    this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(rtW, rtH, { type: this.hdrType }));
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(rtW, rtH);
+
+    this.currentFocus = 68.0;
+    this.targetFocus = 68.0;
+    this.currentAperture = 0.0;
+    this.targetAperture = 0.0;
+
+    // Pass 1: Render main scene -> snapshot backdropRT -> overlay refractive glass + rays + dust -> Bokeh DoF
+    this.bokehPass = new ShaderPass({
+      uniforms: {
+        tDiffuse: { value: this.hdrRT.texture },
+        tDepth: { value: this.hdrRT.depthTexture },
+        uResolution: { value: new THREE.Vector2(rtW, rtH) },
+        uCameraNear: { value: camera.near },
+        uCameraFar: { value: camera.far },
+        uFocus: { value: this.currentFocus },
+        uAperture: { value: this.currentAperture },
+        uMaxBlur: { value: 0.0095 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      `,
+      fragmentShader: BOKEH_DOF_FRAG,
+    }, 'tUnused');
+    // ShaderPass 会克隆 uniforms 并把渲染目标纹理置空，需在构造后手动绑定
+    this.bokehPass.uniforms.tDiffuse.value = this.hdrRT.texture;
+    this.bokehPass.uniforms.tDepth.value = this.hdrRT.depthTexture;
+
+    const drawBokeh = this.bokehPass.render.bind(this.bokehPass);
+    this.bokehPass.render = (r, writeBuffer, readBuffer) => {
+      // 1a. Render opaque scene + water + sky + landmarks into hdrRT
+      r.setRenderTarget(this.hdrRT);
+      r.clear();
+      r.render(this.scene, this.camera);
+
+      // 1b. Snapshot HDR backdrop into backdropRT (1 quad draw call, zero double-scene render!)
+      r.setRenderTarget(this.backdropRT);
+      r.render(this.copyScene, this.copyCamera);
+
+      // 1c. Render refractive micro-droplet window glass + god rays + dust motes into hdrRT using existing depth buffer
+      r.setRenderTarget(this.hdrRT);
+      const prevAutoClear = r.autoClear;
+      r.autoClear = false;
+      r.render(this.glassScene, this.camera);
+      r.autoClear = prevAutoClear;
+
+      // 1d. Run Golden-Angle Bokeh DoF into EffectComposer buffer
+      drawBokeh(r, writeBuffer, readBuffer);
+    };
+    this.composer.addPass(this.bokehPass);
+
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(rtW * qualityPreset.bloomScale)), Math.max(1, Math.floor(rtH * qualityPreset.bloomScale))),
+      0.22,
+      0.52,
+      0.98
+    );
+    this.composer.addPass(this.bloomPass);
+
+    this.composer.addPass(new OutputPass());
+
+    this.filmPass = new ShaderPass({
+      uniforms: {
+        tDiffuse: { value: null },
+        uTime: { value: 0 },
+        uGrainIntensity: { value: 0.020 },
+        uVignette: { value: 0.26 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      `,
+      fragmentShader: FILM_POST_FRAG,
+    });
+    this.composer.addPass(this.filmPass);
+
+    this.fxaaPass = new ShaderPass(FXAAShader);
+    this.fxaaPass.uniforms['resolution'].value.set(1 / rtW, 1 / rtH);
+    this.fxaaPass.enabled = qualityPreset.fxaa;
+    this.composer.addPass(this.fxaaPass);
+  }
+
+  // Standing/walking/sitting inside carriage keeps aperture = 0 (100% razor-sharp interior!).
+  // Only leaning out [E] smoothly enables gentle shallow DoF tracked to sea-plane geometry.
+  setFocusByGaze(isWindowGaze, pitch, cameraY) {
+    if (isWindowGaze) {
+      if (pitch < -0.04) {
+        const seaDist = THREE.MathUtils.clamp(cameraY / Math.max(Math.sin(-pitch), 0.04), 3.0, 72.0);
+        this.targetFocus = seaDist;
+        this.targetAperture = THREE.MathUtils.lerp(0.00038, 0.00022, THREE.MathUtils.smoothstep(-pitch, 0.08, 0.45));
+      } else {
+        this.targetFocus = 95.0;
+        this.targetAperture = 0.00022;
+      }
+    } else {
+      this.targetFocus = 12.0;
+      this.targetAperture = 0.0;
+    }
+  }
+
+  applyQuality(qualityPreset, width, height) {
+    this.quality = qualityPreset;
+    this.fxaaPass.enabled = qualityPreset.fxaa;
+    this.resize(width, height);
+  }
+
+  update(elapsed, dt) {
+    const lerpRate = 1.0 - Math.exp(-dt * 4.5);
+    this.currentFocus = THREE.MathUtils.lerp(this.currentFocus, this.targetFocus, lerpRate);
+    this.currentAperture = THREE.MathUtils.lerp(this.currentAperture, this.targetAperture, lerpRate);
+
+    this.bokehPass.uniforms.uFocus.value = this.currentFocus;
+    this.bokehPass.uniforms.uAperture.value = this.currentAperture;
+    this.filmPass.uniforms.uTime.value = elapsed;
+  }
+
+  render() {
+    this.composer.render();
+  }
+
+  resize(width, height) {
+    const pr = this.renderer.getPixelRatio();
+    const rtW = Math.max(1, Math.floor(width * pr * this.quality.scale));
+    const rtH = Math.max(1, Math.floor(height * pr * this.quality.scale));
+
+    this.hdrRT.setSize(rtW, rtH);
+    this.backdropRT.setSize(rtW, rtH);
+    this.windowGlassMat.uniforms.uResolution.value.set(rtW, rtH);
+    this.composer.setSize(rtW, rtH);
+    this.bokehPass.uniforms.uResolution.value.set(rtW, rtH);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(rtW * this.quality.bloomScale)),
+      Math.max(1, Math.floor(rtH * this.quality.bloomScale))
+    );
+    this.fxaaPass.uniforms['resolution'].value.set(1 / rtW, 1 / rtH);
+  }
+
+  dispose() {
+    this.hdrRT.dispose();
+    this.backdropRT.dispose();
+    this.composer.dispose();
+  }
+}
