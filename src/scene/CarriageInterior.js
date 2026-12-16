@@ -16,6 +16,7 @@ import {
   createFloorWithContactAO,
   createEmeraldVelvetPBR,
   createRoundedCushionGeo,
+  disposeObject3D,
 } from './materials.js';
 
 export class CarriageInterior {
@@ -27,7 +28,8 @@ export class CarriageInterior {
     this.glassScene = new THREE.Scene(); // Dedicated refractive glass + interior god-rays overlay
     this.straps = [];
     this._strapDummy = new THREE.Object3D();
-    this.godRayMeshes = [];
+    this._godRayZ = [-4.8, -2.4, 0.0, 2.4, 4.8];
+    this._lastGodRayAngle = -1;
 
     const mahogany = createMahoganyPBR();
     const longMahogany = mahogany.clone();
@@ -84,6 +86,7 @@ export class CarriageInterior {
       roughness: 0.14,
       metalness: 0.06,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
 
     // Static merge buckets for main carriage + walkable rear balcony
@@ -190,14 +193,30 @@ export class CarriageInterior {
     pushBox(bMahog, 0.07, 2.08, 0.20, -0.52, 1.66, -6.95);
     pushBox(bMahog, 0.07, 2.08, 0.20,  0.52, 1.66, -6.95);
     pushBox(bMahog, 1.12, 0.07, 0.20,  0.00, 2.68, -6.95);
-    // Closed glass sliding door panels & mullions at front
-    pushBox(bMahog, 0.96, 0.82, 0.07,  0.00, 1.03, -6.95);
-    pushBox(bMahog, 0.035, 1.16, 0.05, 0.00, 2.02, -6.95);
-    pushBox(bMahog, 0.86, 0.035, 0.05, 0.00, 2.24, -6.95);
-    pushBox(bBrass, 0.035, 0.24, 0.14, 0.34, 1.52, -6.95);
+    // Brushed brass floor threshold sill plate at front doorway
+    pushBox(bBrass, 0.98, 0.024, 0.22, 0.00, 0.632, -6.95);
 
-    const frontDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 1.14), doorGlassMat);
-    frontDoorGlass.position.set(0, 2.02, -6.95);
+    // Closed vintage mahogany sliding door leaf recessed cleanly inside the jambs (z = -6.96)
+    // Left & right full-height vertical stiles
+    pushBox(bMahog, 0.095, 2.025, 0.065, -0.4375, 1.6325, -6.96);
+    pushBox(bMahog, 0.095, 2.025, 0.065,  0.4375, 1.6325, -6.96);
+    // Top rail, molded mid waist rail & bottom kick rail
+    pushBox(bMahog, 0.78,  0.11,  0.065,  0.00,   2.590,  -6.96);
+    pushBox(bMahog, 0.78,  0.11,  0.072,  0.00,   1.445,  -6.96);
+    pushBox(bMahog, 0.78,  0.14,  0.065,  0.00,   0.690,  -6.96);
+    // Recessed darker mahogany lower wainscot panel
+    pushBox(bDarkMahog, 0.78, 0.63, 0.036, 0.00,  1.075,  -6.96);
+    // Window mullions anchored squarely into stiles, waist rail & top rail (zero floating gaps)
+    pushBox(bMahog, 0.032, 1.045, 0.044,  0.00,   2.0175, -6.96);
+    pushBox(bMahog, 0.79,  0.032, 0.044,  0.00,   2.180,  -6.96);
+    // 3D brass D-shaped pull handle mounted squarely on the right vertical door stile
+    pushBox(bBrass, 0.042, 0.30,  0.012,  0.4375, 1.54,   -6.922);
+    pushBox(bBrass, 0.020, 0.22,  0.022,  0.4375, 1.54,   -6.882);
+    pushBox(bBrass, 0.020, 0.022, 0.042,  0.4375, 1.64,   -6.902);
+    pushBox(bBrass, 0.020, 0.022, 0.042,  0.4375, 1.44,   -6.902);
+
+    const frontDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.79, 1.045), doorGlassMat);
+    frontDoorGlass.position.set(0, 2.0175, -6.96);
     this.mainCarGroup.add(frontDoorGlass);
 
     // Front Rubber Accordion Gangway Archway (open center so you see into front carriage!)
@@ -225,7 +244,7 @@ export class CarriageInterior {
     pushBox(bMahog, 0.92, 0.08, 0.06,  -0.96, 2.66, 6.83);
     pushBox(bMahog, 0.035, 1.15, 0.04, -0.96, 2.05, 6.83);
     pushBox(bMahog, 0.78, 0.035, 0.04, -0.96, 2.22, 6.83);
-    pushBox(bBrass, 0.032, 0.24, 0.11, -0.60, 1.52, 6.83);
+    pushBox(bBrass, 0.032, 0.24, 0.10, -0.54, 1.52, 6.83);
 
     const rearSlidingDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 1.14), doorGlassMat);
     rearSlidingDoorGlass.position.set(-0.96, 2.05, 6.83);
@@ -344,7 +363,7 @@ export class CarriageInterior {
     leftGlassPane.rotation.y = Math.PI / 2;
     this.glassScene.add(leftGlassPane);
 
-    // 9. Sun-Synced Volumetric God Rays (placed in glassScene so rays float cleanly inside carriage)
+    // 9. Sun-Synced Volumetric God Rays (5 shafts merged into 1 InstancedMesh = 1 Draw Call)
     this.godRayMat = new THREE.ShaderMaterial({
       transparent: true,
       depthTest: true,
@@ -360,23 +379,21 @@ export class CarriageInterior {
         varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
         void main() {
           vUv = uv;
-          vec4 wp = modelMatrix * vec4(position, 1.0);
+          mat4 instModel = modelMatrix * instanceMatrix;
+          vec4 wp = instModel * vec4(position, 1.0);
           vWorldPos = wp.xyz;
-          vNormal = normalize(mat3(modelMatrix) * normal);
+          vNormal = normalize(mat3(instModel) * normal);
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: GOD_RAYS_FRAG,
     });
 
-    for (let z = -4.8; z <= 4.8; z += 2.4) {
-      const shaftGeo = new THREE.CylinderGeometry(0.42, 0.92, 3.6, 14, 1, true);
-      const shaft = new THREE.Mesh(shaftGeo, this.godRayMat);
-      shaft.position.set(0.32, 1.65, z);
-      shaft.rotation.z = Math.PI * 0.36;
-      this.glassScene.add(shaft);
-      this.godRayMeshes.push(shaft);
-    }
+    const shaftGeo = new THREE.CylinderGeometry(0.42, 0.92, 3.6, 14, 1, true);
+    this.godRayInstanced = new THREE.InstancedMesh(shaftGeo, this.godRayMat, this._godRayZ.length);
+    this.godRayInstanced.frustumCulled = false;
+    this.updateGodRayTransforms(Math.PI * 0.36);
+    this.glassScene.add(this.godRayInstanced);
 
     // 10. 800 GPU-Animated Drifting Dust Motes (in glassScene so they float inside undisturbed by rain)
     const count = 800;
@@ -558,9 +575,9 @@ export class CarriageInterior {
     this.godRayMat.uniforms.uIntensity.value = rayStrength;
 
     const rayAngle = THREE.MathUtils.lerp(Math.PI * 0.44, Math.PI * 0.30, THREE.MathUtils.clamp((sunElevation + 0.02) / 0.18, 0, 1));
-    for (const shaft of this.godRayMeshes) {
-      shaft.rotation.z = rayAngle;
-      shaft.visible = rayStrength > 0.01;
+    this.godRayInstanced.visible = rayStrength > 0.01;
+    if (this.godRayInstanced.visible && Math.abs(rayAngle - this._lastGodRayAngle) > 1e-4) {
+      this.updateGodRayTransforms(rayAngle);
     }
 
     this.dustMat.uniforms.uTime.value = elapsed;
@@ -598,5 +615,21 @@ export class CarriageInterior {
     }
     this.strapInstanced.instanceMatrix.needsUpdate = true;
     this.ringInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  updateGodRayTransforms(rayAngle) {
+    this._lastGodRayAngle = rayAngle;
+    for (let i = 0; i < this._godRayZ.length; i++) {
+      this._strapDummy.position.set(0.32, 1.65, this._godRayZ[i]);
+      this._strapDummy.rotation.set(0, 0, rayAngle);
+      this._strapDummy.updateMatrix();
+      this.godRayInstanced.setMatrixAt(i, this._strapDummy.matrix);
+    }
+    this.godRayInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose() {
+    disposeObject3D(this.group);
+    disposeObject3D(this.glassScene);
   }
 }
