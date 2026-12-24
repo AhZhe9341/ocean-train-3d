@@ -12,7 +12,9 @@ export class SpatialAudioEngine {
     this.rumbleGain = null;
     this.railPanner = null;
     this.rainPanner = null;
+    this.rainHissGain = null;
     this.deckWindGain = null;
+    this.pianoBus = null;
     this.landmarkFilter = null;
     this.lighthousePanner = null;
     this.stationPanner = null;
@@ -23,6 +25,7 @@ export class SpatialAudioEngine {
 
     this.isMuted = false;
     this.isStarted = false;
+    this.pianoEnabled = false;
     this.distanceAccum = 0;
     this.railSegmentLength = 25.0;
     this.clackImpulse = 0;
@@ -31,6 +34,7 @@ export class SpatialAudioEngine {
     this.nextChimeTime = 0;
     this.nextGullTime = 0;
     this.nextPilingLapTime = 0;
+    this.nextPianoTime = 0;
     this.nextCreakTime = 0;
 
     this.tmpForward = new THREE.Vector3();
@@ -57,6 +61,7 @@ export class SpatialAudioEngine {
     this.setupRailPanner();
     this.setupWindowAndDeckWind();
     this.setupLandmarkAndCarriagePanners();
+    this.setupPianoBus();
 
     this.isStarted = true;
     const t0 = this.ctx.currentTime;
@@ -65,6 +70,7 @@ export class SpatialAudioEngine {
     this.nextChimeTime = t0 + 1.5;
     this.nextGullTime = t0 + 4.5;
     this.nextPilingLapTime = t0 + 2.0;
+    this.nextPianoTime = t0 + 2.5;
     this.nextCreakTime = t0 + 5.5;
   }
 
@@ -98,6 +104,16 @@ export class SpatialAudioEngine {
     return this.isMuted;
   }
 
+  togglePiano(timeOfDay = 0.14) {
+    this.pianoEnabled = !this.pianoEnabled;
+    if (this.pianoEnabled && this.isStarted && this.ctx && !this.isMuted) {
+      const now = this.ctx.currentTime;
+      this.triggerPianoPhrase(now + 0.05, timeOfDay);
+      this.nextPianoTime = now + 3.6 + Math.random() * 2.2;
+    }
+    return this.pianoEnabled;
+  }
+
   playFootstep(onDeck) {
     if (!this.isStarted || !this.ctx || this.isMuted || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -120,7 +136,7 @@ export class SpatialAudioEngine {
     src.start(now, Math.random() * 4.0, 0.09);
   }
 
-  update(camera, elapsed, dt, trainSpeed, speedNorm, windowProximity, deckFactor, landmarkPos = null) {
+  update(camera, elapsed, dt, trainSpeed, speedNorm, windowProximity, deckFactor, landmarkPos = null, rainIntensity = 0.0) {
     this.distanceAccum += trainSpeed * dt;
     this.clackImpulse = Math.max(0, this.clackImpulse - dt * 5.2);
 
@@ -162,12 +178,25 @@ export class SpatialAudioEngine {
     // Undercarriage rumble smoothly fades to silence when stopped at sea
     this.rumbleGain.gain.setTargetAtTime(0.015 + 0.38 * speedNorm, now, 0.25);
 
-    // Open-air rear deck sea breeze
-    this.deckWindGain.gain.setTargetAtTime(deckFactor * (0.04 + 0.14 * speedNorm), now, 0.2);
+    // Open-air rear deck sea breeze & weather-driven window rain hiss
+    this.deckWindGain.gain.setTargetAtTime(deckFactor * (0.04 + 0.14 * speedNorm) + rainIntensity * 0.035, now, 0.2);
+    if (this.rainHissGain) {
+      const hissTarget = THREE.MathUtils.lerp(0.022, 0.125, rainIntensity) * (0.55 + 0.45 * Math.max(windowProximity, deckFactor));
+      this.rainHissGain.gain.setTargetAtTime(hissTarget, now, 0.25);
+    }
 
-    if (!this.isMuted && deckFactor < 0.5 && now >= this.nextRainDropTime) {
-      this.triggerGlassDroplet(now, windowProximity);
-      this.nextRainDropTime = now + 0.14 + Math.random() * 0.32;
+    if (!this.isMuted && deckFactor < 0.65 && now >= this.nextRainDropTime) {
+      this.triggerGlassDroplet(now, windowProximity, rainIntensity);
+      const minGap = THREE.MathUtils.lerp(0.30, 0.055, rainIntensity);
+      const spread = THREE.MathUtils.lerp(0.52, 0.12, rainIntensity);
+      this.nextRainDropTime = now + minGap + Math.random() * spread;
+    }
+
+    // Optional minimalist generative felt-piano notes harmonized to time of day
+    if (this.pianoEnabled && !this.isMuted && now >= this.nextPianoTime) {
+      const tod = landmarkPos ? landmarkPos.timeOfDay : 0.14;
+      this.triggerPianoPhrase(now, tod);
+      this.nextPianoTime = now + 3.2 + Math.random() * 3.4;
     }
 
     // Spatial landmark sounds (lighthouse distant foghorn & sea station wind chimes)
@@ -349,11 +378,11 @@ export class SpatialAudioEngine {
     bp.frequency.value = 920;
     bp.Q.value = 1.4;
 
-    const hissGain = ctx.createGain();
-    hissGain.gain.value = 0.04;
+    this.rainHissGain = ctx.createGain();
+    this.rainHissGain.gain.value = 0.03;
     src.connect(bp);
-    bp.connect(hissGain);
-    hissGain.connect(this.rainPanner);
+    bp.connect(this.rainHissGain);
+    this.rainHissGain.connect(this.rainPanner);
     src.start(0, 3.9);
 
     // Open-air balcony sea wind
@@ -372,7 +401,7 @@ export class SpatialAudioEngine {
     windSrc.start(0, 4.6);
   }
 
-  triggerGlassDroplet(startTime, windowProximity) {
+  triggerGlassDroplet(startTime, windowProximity, rainIntensity = 0.0) {
     const ctx = this.ctx;
     if (!this.rainPanner) return;
 
@@ -388,7 +417,7 @@ export class SpatialAudioEngine {
     filter.type = 'lowpass';
     filter.frequency.value = 480 + windowProximity * 380;
 
-    const amp = (0.020 + Math.random() * 0.028) * (0.65 + windowProximity * 0.65);
+    const amp = (0.016 + Math.random() * 0.026) * (0.65 + windowProximity * 0.65) * THREE.MathUtils.lerp(0.72, 1.45, rainIntensity);
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.linearRampToValueAtTime(amp, startTime + 0.002);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.028);
@@ -763,6 +792,162 @@ export class SpatialAudioEngine {
       osc2.stop(t + 0.46);
 
       offset += 0.16 + Math.random() * 0.28;
+    }
+  }
+
+  // Warm stereo-delayed felt-piano bus for optional minimalist generative soundtrack
+  setupPianoBus() {
+    const ctx = this.ctx;
+    this.pianoBus = ctx.createGain();
+    this.pianoBus.gain.value = 0.62;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.78;
+    this.pianoBus.connect(dryGain);
+    dryGain.connect(this.masterGain);
+
+    const delay = ctx.createDelay(1.0);
+    delay.delayTime.value = 0.44;
+    const damp = ctx.createBiquadFilter();
+    damp.type = 'lowpass';
+    damp.frequency.value = 1280;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.34;
+    const wetGain = ctx.createGain();
+    wetGain.gain.value = 0.42;
+
+    this.pianoBus.connect(delay);
+    delay.connect(damp);
+    damp.connect(fb);
+    fb.connect(delay);
+    damp.connect(wetGain);
+    wetGain.connect(this.masterGain);
+  }
+
+  triggerPianoPhrase(startTime, timeOfDay) {
+    const ctx = this.ctx;
+    if (!this.pianoBus) return;
+
+    // Harmonic scales matched to Sunset (warm D pentatonic), Twilight (dreamy Bm9), Moonlit (sparse Am/Cmaj9)
+    let scale;
+    if (timeOfDay < 0.38) {
+      scale = [293.66, 329.63, 369.99, 440.00, 493.88, 587.33, 659.25, 739.99];
+    } else if (timeOfDay < 0.72) {
+      scale = [246.94, 293.66, 369.99, 440.00, 493.88, 554.37, 587.33, 659.25];
+    } else {
+      scale = [220.00, 329.63, 392.00, 493.88, 523.25, 659.25, 783.99];
+    }
+
+    const playNote = (freq, t, vel, decaySec) => {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.min(freq * 4.2, 2400), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(freq * 1.4, 340), t + decaySec * 0.65);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vel, t + 0.018);
+      env.gain.exponentialRampToValueAtTime(vel * 0.35, t + 0.45);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + decaySec);
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq * 2.0, t);
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.16;
+
+      osc1.connect(lp);
+      osc2.connect(g2);
+      g2.connect(lp);
+      lp.connect(env);
+      env.connect(this.pianoBus);
+
+      osc1.start(t);
+      osc2.start(t);
+      osc1.stop(t + decaySec + 0.08);
+      osc2.stop(t + decaySec + 0.08);
+    };
+
+    const idx = Math.floor(Math.random() * scale.length);
+    const f1 = scale[idx];
+    playNote(f1, startTime, 0.085 + Math.random() * 0.025, 3.2 + Math.random() * 1.2);
+
+    // 48% chance of a gentle companion fifth or echoing upper note
+    if (Math.random() < 0.48) {
+      const idx2 = (idx + 2 + Math.floor(Math.random() * 2)) % scale.length;
+      const delayOff = 0.42 + Math.random() * 0.55;
+      playNote(scale[idx2], startTime + delayOff, 0.055 + Math.random() * 0.02, 3.4);
+    }
+  }
+
+  // Tactile prop SFX: delicate porcelain teacup clink
+  playTeaClink() {
+    if (!this.isStarted || !this.ctx || this.isMuted) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    for (const [f, amp, dec] of [[2480, 0.055, 0.28], [4120, 0.028, 0.14]]) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(amp, now + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dec);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + dec + 0.04);
+    }
+  }
+
+  // Tactile prop SFX: soft vintage paper page-turn rustle
+  playPageTurn() {
+    if (!this.isStarted || !this.ctx || this.isMuted || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600, now);
+    bp.frequency.exponentialRampToValueAtTime(2800, now + 0.12);
+    bp.frequency.exponentialRampToValueAtTime(1100, now + 0.26);
+    bp.Q.value = 1.6;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random() * 3.0, 0.32);
+  }
+
+  // Tactile prop SFX: crisp vintage brass door latch click
+  playDoorLatch() {
+    if (!this.isStarted || !this.ctx || this.isMuted || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    for (const [off, f, amp] of [[0.0, 920, 0.08], [0.065, 640, 0.06]]) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + off);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.45, now + off + 0.032);
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.linearRampToValueAtTime(amp, now + off + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.04);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now + off);
+      osc.stop(now + off + 0.05);
     }
   }
 

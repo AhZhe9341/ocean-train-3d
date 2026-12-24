@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>海上列车 · Ocean Train 3D (Route A 极致写真版)</title>
+  <meta name="description" content="基于 Three.js 与 WebGL2 的互动海上列车 3D 场景，支持昼夜光影、实时水面倒影、晴雨切换、空间声场与胶片明信片导出。" />
+  <meta name="theme-color" content="#0d111c" />
+  <meta property="og:title" content="海上列车 · Ocean Train 3D" />
+  <meta property="og:description" content="乘一列驶过海面的复古列车，在日落、暮光与月光星海间漫步观景、聆听海浪与空间声场。" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23232c4f'/%3E%3Cstop offset='58%25' stop-color='%23e88864'/%3E%3Cstop offset='100%25' stop-color='%2316243d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ccircle cx='46' cy='22' r='7' fill='%23ffe3a8' opacity='0.92'/%3E%3Crect x='10' y='28' width='44' height='16' rx='3' fill='%232a1812'/%3E%3Crect x='14' y='31' width='9' height='6' rx='1' fill='%23ffd28a'/%3E%3Crect x='27' y='31' width='10' height='6' rx='1' fill='%23ffd28a'/%3E%3Crect x='41' y='31' width='9' height='6' rx='1' fill='%23ffd28a'/%3E%3Cpath d='M6 48 Q16 44 26 48 T46 48 T58 48' fill='none' stroke='%23ffd9b0' stroke-width='2.4' stroke-linecap='round' opacity='0.85'/%3E%3Cpath d='M10 54 Q20 50 30 54 T54 54' fill='none' stroke='%239ec5eb' stroke-width='2' stroke-linecap='round' opacity='0.75'/%3E%3C/svg%3E" />
+  <title>海上列车 · Ocean Train 3D</title>
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
@@ -14,8 +20,8 @@
     <div class="font-serif-sc entry-title">海上列车</div>
     <button id="entry-btn" type="button">ENTER CARRIAGE</button>
     <div class="entry-tips">
-      WASD 漫步主厢与车尾露天观景台 · 鼠标/触屏环顾 · [E] 倚窗/凭栏 · [C] 丝绒落座<br />
-      [Q/R] 调速/海中停靠 · [1/2/3] 切换天时 · [L] 观星调光 · [F] 汽笛回应 · [G] 画质 · [H] 纯净 · [P] 诊断
+      WASD 漫步主厢与车尾露天观景台 · 鼠标/触屏环顾 · 轻点茶杯/旧书/门把互动 · [E] 倚窗 · [C] 落座<br />
+      [1/2/3] 天时 · [T] 晴雨 · [Q/R] 调速 · [L] 暖灯 · [F] 汽笛 · [N] 钢琴 · [K] 明信片 · [G] 画质 · [H] 纯净
     </div>
   </div>
 
@@ -58,20 +64,24 @@
 
   <!-- Bottom HUD Bar -->
   <div id="hud-bar">
-    <div class="hud-controls" role="toolbar" aria-label="海上列车控制栏">
+    <div id="hud-controls" class="hud-controls" role="toolbar" aria-label="海上列车控制栏">
       <button id="btn-sunset" class="glass-pill hud-btn active" type="button" aria-pressed="true">[1] 粉金日落</button>
       <button id="btn-twilight" class="glass-pill hud-btn" type="button" aria-pressed="false">[2] 紫罗兰暮光</button>
       <button id="btn-moonlit" class="glass-pill hud-btn" type="button" aria-pressed="false">[3] 月光星海</button>
       <button id="btn-gaze" class="glass-pill hud-btn" type="button" aria-pressed="false">[E] 倚窗/凭栏</button>
-      <button id="btn-sit" class="glass-pill hud-btn" type="button" aria-pressed="false">[C] 落座</button>
       <button id="btn-speed" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Q/R] 60 km/h</button>
-      <button id="btn-flow" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Space] 天时流动</button>
-      <button id="btn-lamp" class="glass-pill hud-btn active" type="button" aria-pressed="true">[L] 暖灯</button>
-      <button id="btn-whistle" class="glass-pill hud-btn" type="button">[F] 汽笛</button>
       <button id="btn-mute" class="glass-pill hud-btn active" type="button" aria-pressed="true">[M] 空间声场</button>
-      <button id="btn-quality" class="glass-pill hud-btn active" type="button" aria-pressed="true">[G] 极致</button>
-      <button id="btn-photo" class="glass-pill hud-btn" type="button" aria-pressed="false">[H] 纯净</button>
-      <button id="btn-perf" class="glass-pill hud-btn" type="button" aria-pressed="false">[P] 诊断</button>
+      <button id="btn-more" class="glass-pill hud-btn hud-more-btn" type="button" aria-expanded="false">[+] 更多</button>
+      <button id="btn-sit" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[C] 落座</button>
+      <button id="btn-weather" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[T] 晴朗</button>
+      <button id="btn-flow" class="glass-pill hud-btn hud-secondary active" type="button" aria-pressed="true">[Space] 天时流动</button>
+      <button id="btn-lamp" class="glass-pill hud-btn hud-secondary active" type="button" aria-pressed="true">[L] 暖灯</button>
+      <button id="btn-whistle" class="glass-pill hud-btn hud-secondary" type="button">[F] 汽笛</button>
+      <button id="btn-piano" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[N] 钢琴</button>
+      <button id="btn-postcard" class="glass-pill hud-btn hud-secondary" type="button">[K] 明信片</button>
+      <button id="btn-quality" class="glass-pill hud-btn hud-secondary active" type="button" aria-pressed="true">[G] 极致</button>
+      <button id="btn-photo" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[H] 纯净</button>
+      <button id="btn-perf" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[P] 诊断</button>
     </div>
     <div id="hud-status" class="glass-pill">粉金日落 · 60 km/h · 复古主厢 · 空间声场</div>
   </div>

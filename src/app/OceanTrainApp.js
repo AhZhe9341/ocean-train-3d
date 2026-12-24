@@ -56,9 +56,26 @@ export class OceanTrainApp {
     this._lastShadowLightDir = new THREE.Vector3();
     this._landmarkAudioPos = { lighthouseX: 74.0, lighthouseZ: -140.0, stationX: CONFIG.landmarks.stationX, stationZ: -240.0, atStation: false, timeOfDay: this.timeOfDay };
     this.autoTimeFlow = true;
+    this.isRaining = false;
+    this._rainLerp = 0.0;
     this.cabinDim = false;
     this._cabinDimLerp = 0.0;
+    this.pianoEnabled = false;
     this._whistleCooldownUntil = 0;
+    this._capturePostcardPending = false;
+    this._bookEntryIndex = 0;
+    this._bookQuotes = [
+      '「海面没有路标，只有电线杆一直通往天际。」',
+      '「车票上印着：第六号海上列车，单程。」',
+      '「下一站停靠海上小站，风铃声比站牌更早到达。」',
+      '「夜航时调暗顶灯，车尾浪花会泛起细碎蓝光。」',
+      '「灯塔每十二秒转过一圈，像是在替夜行的人数着时间。」',
+    ];
+    this._raycaster = new THREE.Raycaster();
+    this._pointerNdc = new THREE.Vector2();
+    this._hitPoint = new THREE.Vector3();
+    this._downX = 0;
+    this._downY = 0;
     this._toastText = '';
     this._toastUntil = 0;
 
@@ -333,10 +350,152 @@ export class OceanTrainApp {
       isSitting: this.fpsController.isSitting,
       speedIndex: this.speedIndex,
       autoTimeFlow: this.autoTimeFlow,
+      isRaining: this.isRaining,
       cabinDim: this.cabinDim,
+      pianoEnabled: this.pianoEnabled,
       isMuted: this.isMuted,
       quality: this.quality,
     });
+  }
+
+  showToast(text, durationMs = 3400) {
+    this._toastText = text;
+    this._toastUntil = performance.now() + durationMs;
+  }
+
+  toggleWeather() {
+    this.isRaining = !this.isRaining;
+    this.showToast(this.isRaining ? '海风渐起，窗外飘起细密海雨' : '云层散开，海面重归晴朗', 2800);
+    this.syncHUD();
+  }
+
+  togglePiano() {
+    if (!this.isMuted && this.hud.isOverlayRemoved()) {
+      this.audioEngine.initAndStart()
+        .then(() => {
+          this.pianoEnabled = this.audioEngine.togglePiano(this.timeOfDay);
+          this.showToast(this.pianoEnabled ? '已开启极简氛围钢琴' : '已关闭氛围钢琴，静听海浪', 2400);
+          this.syncHUD();
+        })
+        .catch(() => {});
+    } else {
+      this.pianoEnabled = this.audioEngine.togglePiano(this.timeOfDay);
+      this.syncHUD();
+    }
+  }
+
+  requestPostcardCapture() {
+    this._capturePostcardPending = true;
+  }
+
+  exportFilmPostcard(phaseLabel, zoneLabel) {
+    const srcCanvas = this.renderer.domElement;
+    const sw = srcCanvas.width;
+    const sh = srcCanvas.height;
+    if (!sw || !sh) return;
+
+    const padX = Math.round(sw * 0.032);
+    const padTop = Math.round(sw * 0.032);
+    const padBot = Math.max(88, Math.round(sh * 0.135));
+    const out = document.createElement('canvas');
+    out.width = sw + padX * 2;
+    out.height = sh + padTop + padBot;
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+
+    // Warm gallery paper border
+    ctx.fillStyle = '#f4eee4';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    // Draw live WebGL frame inside crisp matte opening
+    ctx.drawImage(srcCanvas, padX, padTop, sw, sh);
+    ctx.strokeStyle = 'rgba(38, 28, 20, 0.18)';
+    ctx.lineWidth = Math.max(1, Math.round(sw * 0.0012));
+    ctx.strokeRect(padX + 0.5, padTop + 0.5, sw - 1, sh - 1);
+
+    // Caption typography along lower gallery margin
+    const baseY = padTop + sh + padBot * 0.50;
+    const titlePx = Math.max(18, Math.round(padBot * 0.24));
+    const subPx = Math.max(12, Math.round(padBot * 0.145));
+
+    ctx.fillStyle = '#241c17';
+    ctx.font = `400 ${titlePx}px "Songti SC", "Noto Serif SC", Georgia, serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('海上列车  ·  OCEAN TRAIN', padX + 4, baseY - subPx * 0.62);
+
+    ctx.fillStyle = 'rgba(54, 42, 34, 0.72)';
+    ctx.font = `400 ${subPx}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+    const weatherTag = this.isRaining ? ' · 海雨' : ' · 晴朗';
+    ctx.fillText(`${phaseLabel}${weatherTag} · ${zoneLabel}`, padX + 4, baseY + subPx * 0.92);
+
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const dateStr = `${now.getFullYear()}.${pad2(now.getMonth() + 1)}.${pad2(now.getDate())}  ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    ctx.textAlign = 'right';
+    ctx.font = `400 ${subPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(dateStr, out.width - padX - 4, baseY + subPx * 0.2);
+
+    const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+    const filename = `ocean-train-postcard-${stamp}.png`;
+
+    const triggerDownload = (url, revoke = false) => {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      if (revoke) setTimeout(() => URL.revokeObjectURL(url), 5000);
+    };
+
+    if (out.toBlob) {
+      out.toBlob((blob) => {
+        if (blob) triggerDownload(URL.createObjectURL(blob), true);
+      }, 'image/png');
+    } else {
+      triggerDownload(out.toDataURL('image/png'), false);
+    }
+    this.showToast('已保存胶片明信片', 2600);
+  }
+
+  handleCanvasInteract(clientX, clientY) {
+    if (this.hud.isOverlayActive()) return;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this._pointerNdc.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this._pointerNdc.set(
+        ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
+        -((clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
+      );
+    }
+    this._raycaster.setFromCamera(this._pointerNdc, this.camera);
+
+    let closestId = null;
+    let closestDistSq = 3.6 * 3.6;
+    for (const item of this.carriage.interactiveBoxes) {
+      if (this._raycaster.ray.intersectBox(item.box, this._hitPoint)) {
+        const dSq = this.camera.position.distanceToSquared(this._hitPoint);
+        if (dSq < closestDistSq) {
+          closestDistSq = dSq;
+          closestId = item.id;
+        }
+      }
+    }
+    if (!closestId) return;
+
+    if (closestId === 'tea') {
+      this.carriage.triggerTeaRipple();
+      this.audioEngine.playTeaClink();
+      this.showToast('红茶还温热着，茶面轻轻映出窗外海光', 3400);
+    } else if (closestId === 'book') {
+      this.audioEngine.playPageTurn();
+      const quote = this._bookQuotes[this._bookEntryIndex % this._bookQuotes.length];
+      this._bookEntryIndex++;
+      this.showToast(quote, 4200);
+    } else if (closestId === 'door') {
+      this.audioEngine.playDoorLatch();
+      this.showToast('前车厢门已轻扣，可透过玻璃望见前方暖灯', 3200);
+    }
   }
 
   toggleCabinDim() {
@@ -396,6 +555,7 @@ export class OceanTrainApp {
     const pr = this.renderer.getPixelRatio();
     this.carriage.dustMat.uniforms.uPixelRatio.value = pr;
     this.carriage.sprayMat.uniforms.uPixelRatio.value = pr;
+    this.carriage.teaSteamMat.uniforms.uPixelRatio.value = pr;
 
     if (this.quality.waterSegments !== this._waterSegments) {
       this._waterSegments = this.quality.waterSegments;
@@ -452,6 +612,7 @@ export class OceanTrainApp {
     su.uTime.value = elapsed;
     su.uTimeOfDay.value = tod;
     su.uSunDir.value.copy(this._sunDir);
+    su.uCloudCoverage.value = THREE.MathUtils.lerp(0.46, 0.76, this._rainLerp);
 
     this.sunLight.position.copy(this._waterLightDir).multiplyScalar(18);
     this.sunLight.color.copy(this._activeKeyColor);
@@ -495,12 +656,15 @@ export class OceanTrainApp {
       onToggleGaze: () => this.fpsController.toggleWindowGaze(),
       onToggleSit: () => this.fpsController.toggleSit(),
       onCycleSpeed: (step) => this.cycleSpeed(step),
+      onToggleWeather: () => this.toggleWeather(),
       onToggleFlow: () => {
         this.autoTimeFlow = !this.autoTimeFlow;
         this.syncHUD();
       },
       onToggleLamp: () => this.toggleCabinDim(),
       onWhistle: () => this.triggerWhistle(),
+      onTogglePiano: () => this.togglePiano(),
+      onExportPostcard: () => this.requestPostcardCapture(),
       onToggleAudio: () => this.toggleAudio(),
       onToggleQuality: () => this.toggleQuality(),
       onTogglePhoto: () => {
@@ -549,6 +713,15 @@ export class OceanTrainApp {
       this.updateEnvironmentReflection();
       this.renderer.shadowMap.needsUpdate = true;
     }, sig);
+    this.renderer.domElement.addEventListener('pointerdown', (e) => {
+      this._downX = e.clientX;
+      this._downY = e.clientY;
+    }, sig);
+    this.renderer.domElement.addEventListener('pointerup', (e) => {
+      if (Math.hypot(e.clientX - this._downX, e.clientY - this._downY) < 6) {
+        this.handleCanvasInteract(e.clientX, e.clientY);
+      }
+    }, sig);
     window.addEventListener('resize', () => this.handleResize(), sig);
   }
 
@@ -571,6 +744,7 @@ export class OceanTrainApp {
     this.hud.setPlanarRefLabel(this.planarRefLabel);
     this.carriage.dustMat.uniforms.uPixelRatio.value = pr;
     this.carriage.sprayMat.uniforms.uPixelRatio.value = pr;
+    this.carriage.teaSteamMat.uniforms.uPixelRatio.value = pr;
     this.pipeline.applyQuality(q, w, h);
   }
 
@@ -647,6 +821,7 @@ export class OceanTrainApp {
     this.trackMat.uniforms.uDistance.value = this.distance;
 
     this._cabinDimLerp = THREE.MathUtils.lerp(this._cabinDimLerp, this.cabinDim ? 1.0 : 0.0, 1.0 - Math.exp(-dt * 4.5));
+    this._rainLerp = THREE.MathUtils.lerp(this._rainLerp, this.isRaining ? 1.0 : 0.0, 1.0 - Math.exp(-dt * 1.6));
     const lighting = this.syncTimeOfDayLighting(elapsed);
 
     // Check station docking state & trigger pneumatic brake hiss when coming to a full stop
@@ -687,14 +862,14 @@ export class OceanTrainApp {
 
     const prev = this.fpsController._state;
     const railClackImpulse = this.audioEngine.update(
-      this.camera, elapsed, dt, this.currentSpeed, speedNorm, prev.windowProximity, prev.deckFactor, this._landmarkAudioPos
+      this.camera, elapsed, dt, this.currentSpeed, speedNorm, prev.windowProximity, prev.deckFactor, this._landmarkAudioPos, this._rainLerp
     );
     const state = this.fpsController.update(elapsed, dt, railClackImpulse, speedNorm, this._longitudinalAccel);
 
     this.carriage.update(
       elapsed, dt, this.distance, speedNorm, lighting.activeKeyColor, lighting.elev,
       railClackImpulse, this.timeOfDay, this.fpsController.reducedMotion, this._cabinDimLerp,
-      this._horizonCol, lighting.nightMask, this._longitudinalAccel
+      this._horizonCol, lighting.nightMask, this._longitudinalAccel, this._rainLerp
     );
     this.pipeline.setFocusByGaze(state.isWindowGaze, state.pitch, this.camera.position.y);
     this.skyMesh.position.copy(this.camera.position);
@@ -725,7 +900,8 @@ export class OceanTrainApp {
     const phaseLabel = phaseIndex === 0 ? '粉金日落' : phaseIndex === 1 ? '紫罗兰暮光' : '月光星海';
     const zoneLabel = atStation ? '海上小站停靠' : (state.isOnDeck ? '车尾露天观景台' : (state.isSitting ? '丝绒座椅' : '复古主厢'));
     const speedKmh = Math.round(this.currentSpeed * 3.6);
-    const statusText = `${phaseLabel} · ${speedKmh} km/h · ${zoneLabel} · ${this.isMuted ? '已静音' : '空间声场'}`;
+    const weatherLabel = this.isRaining ? '海雨' : '晴朗';
+    const statusText = `${phaseLabel} · ${weatherLabel} · ${speedKmh} km/h · ${zoneLabel} · ${this.isMuted ? '已静音' : '空间声场'}`;
     this.hud.updateFrameUI(hintText, statusText);
     if (phaseIndex !== this.lastPhaseIndex) {
       this.lastPhaseIndex = phaseIndex;
@@ -790,6 +966,11 @@ export class OceanTrainApp {
     // Pass 3：主场景 + 景深 + 车窗折射 + 泛光 + 调色
     this.pipeline.update(elapsed, dt);
     this.pipeline.render();
+
+    if (this._capturePostcardPending) {
+      this._capturePostcardPending = false;
+      this.exportFilmPostcard(phaseLabel, zoneLabel);
+    }
 
     this.hud.recordFrameSample(performance.now(), this.renderer.info.render, speedKmh, zoneLabel);
   };

@@ -8,6 +8,8 @@ import {
   createMergedMesh,
   createCraggyRockGeo,
   createBoatHullGeo,
+  createClockDialTexture,
+  createStationSignTexture,
   disposeObject3D,
 } from './materials.js';
 
@@ -362,20 +364,31 @@ export class SeaLandmarks {
       }
     }
 
-    // 3f. Vertical round railway clock suspended cleanly under center front eaves beam (rz = Math.PI/2)
+    // 3f. Vertical round railway clock suspended cleanly under center front eaves beam with backlit Canvas dial
     pushBox(stIron, 0.08, 0.16, 0.10, 1.66, 4.46, 0.0);
     pushCyl(stIron, 0.31, 0.31, 0.13, 18, 1.66, 4.12, 0.0, 0, 0, Math.PI / 2);
-    pushCyl(stGlow, 0.25, 0.25, 0.145, 18, 1.665, 4.12, 0.0, 0, 0, Math.PI / 2);
-    // Center pin & live real-time clock hands on +X dial face (synchronized to local clock)
-    pushCyl(stIron, 0.028, 0.028, 0.03, 8, 1.745, 4.12, 0.0, 0, 0, Math.PI / 2);
-    const stMinGeo = new THREE.BoxGeometry(0.018, 0.20, 0.024);
-    stMinGeo.translate(0, 0.088, 0);
+    const stClockTex = createClockDialTexture(true);
+    this.stationClockDialMat = new THREE.MeshStandardMaterial({
+      map: stClockTex,
+      emissive: new THREE.Color('#ffda9e'),
+      emissiveMap: stClockTex,
+      emissiveIntensity: 0.95,
+      roughness: 0.35,
+    });
+    const stClockDial = new THREE.Mesh(new THREE.CircleGeometry(0.252, 28), this.stationClockDialMat);
+    stClockDial.position.set(1.732, 4.12, 0.0);
+    stClockDial.rotation.y = Math.PI / 2;
+    this.stationGroup.add(stClockDial);
+    // Center pin & live real-time clock hands on +X dial face (cleanly layered proud of dial)
+    pushCyl(stIron, 0.028, 0.028, 0.036, 8, 1.750, 4.12, 0.0, 0, 0, Math.PI / 2);
+    const stMinGeo = new THREE.BoxGeometry(0.014, 0.195, 0.022);
+    stMinGeo.translate(0, 0.086, 0);
     this.stationMinuteHand = new THREE.Mesh(stMinGeo, ironMat);
-    this.stationMinuteHand.position.set(1.748, 4.12, 0.0);
-    const stHrGeo = new THREE.BoxGeometry(0.018, 0.145, 0.028);
-    stHrGeo.translate(0, 0.062, 0);
+    this.stationMinuteHand.position.set(1.755, 4.12, 0.0);
+    const stHrGeo = new THREE.BoxGeometry(0.014, 0.140, 0.026);
+    stHrGeo.translate(0, 0.060, 0);
     this.stationHourHand = new THREE.Mesh(stHrGeo, ironMat);
-    this.stationHourHand.position.set(1.744, 4.12, 0.0);
+    this.stationHourHand.position.set(1.745, 4.12, 0.0);
     this.stationGroup.add(this.stationHourHand, this.stationMinuteHand);
     this._lastStationClockSec = -1;
 
@@ -390,15 +403,28 @@ export class SeaLandmarks {
       pushGeo(stGlow, new THREE.SphereGeometry(0.135, 10, 8), lx, ly - 0.03, lz);
     }
 
-    // 3g. Two-post framed vintage railway signboard with mini rain-hood & lamp
+    // 3g. Two-post framed vintage railway signboard with printed enamel plate ("海上小站"), rain-hood & lamp
     for (const sz of [-6.32, -4.78]) {
       pushBox(stDark, 0.12, 2.08, 0.12, 2.20, 2.65, sz);
       pushBox(stDark, 0.18, 0.16, 0.18, 2.20, 1.69, sz);
     }
     pushBox(stDark, 0.10, 0.80, 1.72, 2.20, 3.22, -5.55);
     pushBox(stWood, 0.28, 0.07, 1.88, 2.20, 3.65, -5.55);
-    pushBox(stSign, 0.116, 0.64, 1.44, 2.20, 3.22, -5.55);
-    pushBox(stDark, 0.124, 0.045, 1.24, 2.20, 3.04, -5.55);
+    pushBox(stSign, 0.112, 0.64, 1.44, 2.20, 3.22, -5.55);
+    const signTex = createStationSignTexture();
+    const signFaceMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: new THREE.Color('#ffdcb0'),
+      emissiveMap: signTex,
+      emissiveIntensity: 0.28,
+      roughness: 0.62,
+      metalness: 0.04,
+    });
+    this.stationSignFaceMat = signFaceMat;
+    const signFace = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.62), signFaceMat);
+    signFace.position.set(2.260, 3.22, -5.55);
+    signFace.rotation.y = Math.PI / 2;
+    this.stationGroup.add(signFace);
     pushBox(stIron, 0.24, 0.035, 0.035, 2.30, 3.71, -5.55);
     pushGeo(stGlow, new THREE.SphereGeometry(0.065, 8, 6), 2.40, 3.67, -5.55);
 
@@ -703,6 +729,8 @@ export class SeaLandmarks {
       ? Math.pow(Math.sin((ackAge / 2.4) * Math.PI * 2.0), 2.0) * 1.85 * (1.0 - ackAge / 2.4)
       : 0.0;
     this.stationGlowMat.emissiveIntensity = baseEmissive + dockBoost + ackPulse;
+    this.stationClockDialMat.emissiveIntensity = THREE.MathUtils.lerp(0.45, 1.25, beamNightVis) + dockBoost * 0.25;
+    this.stationSignFaceMat.emissiveIntensity = THREE.MathUtils.lerp(0.10, 0.42, beamNightVis);
 
     // Distant seagulls soar during sunset & twilight and roost out of sight in deep night
     const gullVis = 1.0 - THREE.MathUtils.smoothstep(timeOfDay, 0.52, 0.72);

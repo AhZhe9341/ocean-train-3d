@@ -84,7 +84,7 @@ canvas {
   font-weight: 300;
   letter-spacing: 0.38em;
   padding-left: 0.38em;
-  margin-bottom: 12px;
+  margin-bottom: 26px;
   text-shadow: 0 4px 24px rgba(0, 0, 0, 0.76);
 }
 
@@ -254,14 +254,23 @@ canvas {
   #touch-pad { display: grid; }
 }
 
+.hud-more-btn { display: none; }
+
 @media (max-width: 860px) {
+  .hud-more-btn { display: inline-flex; align-items: center; }
   .hud-controls {
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    flex-wrap: wrap;
     max-width: 100%;
-    padding-bottom: 2px;
+    gap: 5px;
   }
-  .hud-btn { flex: none; }
+  .hud-controls:not(.expanded) .hud-secondary {
+    display: none;
+  }
+  .hud-btn {
+    flex: none;
+    padding: 6px 10px;
+    font-size: 11px;
+  }
   #hud-status { display: none; }
 }
 

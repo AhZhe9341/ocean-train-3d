@@ -117,6 +117,19 @@ const meteorGlsl =
   carriageShText.match(/export const METEOR_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
 assertSameSet(extractUniforms(meteorGlsl), extractJsUniforms(landText, 'meteorMat', 'THREE\\.ShaderMaterial'), 'meteorMat');
 
+const glassGlsl = carriageShText.match(/export const WINDOW_GLASS_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
+assertSameSet(extractUniforms(glassGlsl), extractJsUniforms(carText, 'windowGlassMat', 'THREE\\.ShaderMaterial'), 'windowGlassMat');
+
+const rainGlsl =
+  carriageShText.match(/export const RAIN_VERT = \/\* glsl \*\/ `([\s\S]*?)`;/)[1] +
+  carriageShText.match(/export const RAIN_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
+assertSameSet(extractUniforms(rainGlsl), extractJsUniforms(carText, 'rainMat', 'THREE\\.ShaderMaterial'), 'rainMat');
+
+const teaSteamGlsl =
+  carriageShText.match(/export const TEA_STEAM_VERT = \/\* glsl \*\/ `([\s\S]*?)`;/)[1] +
+  carriageShText.match(/export const TEA_STEAM_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
+assertSameSet(extractUniforms(teaSteamGlsl), extractJsUniforms(carText, 'teaSteamMat', 'THREE\\.ShaderMaterial'), 'teaSteamMat');
+
 // 5. DOM ID parity & WCAG viewport zoom check against index.html
 const htmlText = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 if (/user-scalable\s*=\s*no/i.test(htmlText)) {

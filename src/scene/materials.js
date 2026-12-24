@@ -511,6 +511,149 @@ export function createBoatHullGeo(length = 8.6, beam = 2.6, depth = 1.15) {
   return geo;
 }
 
+// Crisp 256px vintage railway clock dial texture (Arabic numerals, 60-min track & brass inner ring)
+export function createClockDialTexture(isWarmGlow = false) {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const r = size * 0.47;
+
+  // Warm parchment / softly backlit ivory dial face
+  const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+  if (isWarmGlow) {
+    grad.addColorStop(0.0, '#fffaf0');
+    grad.addColorStop(0.80, '#f8e6c4');
+    grad.addColorStop(1.0, '#d6b685');
+  } else {
+    grad.addColorStop(0.0, '#f5ecd9');
+    grad.addColorStop(0.82, '#e4d4b5');
+    grad.addColorStop(1.0, '#bda57e');
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric railway minute rings
+  ctx.strokeStyle = '#3a2b20';
+  ctx.lineWidth = 3.0;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.92, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(58, 43, 32, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.84, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 60 minute ticks + bold 12 hour markers
+  for (let i = 0; i < 60; i++) {
+    const a = (i / 60) * Math.PI * 2 - Math.PI * 0.5;
+    const isHour = i % 5 === 0;
+    const isQuarter = i % 15 === 0;
+    const r0 = r * (isQuarter ? 0.80 : isHour ? 0.82 : 0.86);
+    const r1 = r * 0.92;
+    ctx.strokeStyle = isHour ? '#211812' : 'rgba(42, 30, 22, 0.65)';
+    ctx.lineWidth = isQuarter ? 4.2 : isHour ? 3.0 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+
+  // Crisp vintage serif numerals 1..12
+  ctx.fillStyle = '#1f1610';
+  ctx.font = 'bold 26px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let h = 1; h <= 12; h++) {
+    const a = (h / 12) * Math.PI * 2 - Math.PI * 0.5;
+    const nr = r * 0.67;
+    ctx.fillText(String(h), cx + Math.cos(a) * nr, cy + Math.sin(a) * nr + 1);
+  }
+
+  // Subtle heritage railway dial lettering
+  ctx.fillStyle = 'rgba(46, 33, 24, 0.72)';
+  ctx.font = '600 10px Georgia, serif';
+  ctx.fillText('OCEAN LINE', cx, cy - r * 0.30);
+  ctx.font = '600 9px Georgia, serif';
+  ctx.fillText('NO. 6', cx, cy + r * 0.36);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// 512x256 weathered enamel railway station signboard texture ("海上小站 / SEA STATION")
+export function createStationSignTexture() {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  // Weathered warm ivory enamel plate
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0.0, '#f2ead9');
+  bg.addColorStop(0.55, '#e8ddc6');
+  bg.addColorStop(1.0, '#d5c6a8');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer maritime indigo border frame
+  ctx.strokeStyle = '#24344d';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
+  ctx.strokeStyle = 'rgba(36, 52, 77, 0.38)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(24, 24, w - 48, h - 48);
+
+  // Classic Japanese/coastal railway horizontal divider stripe
+  ctx.fillStyle = '#26425c';
+  ctx.fillRect(36, 152, w - 72, 14);
+  ctx.fillStyle = '#b45638';
+  ctx.fillRect(36, 166, w - 72, 4);
+
+  // Main station title (serif)
+  ctx.fillStyle = '#1b2432';
+  ctx.font = '600 62px "Songti SC", "Noto Serif SC", "STSong", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('海 上 小 站', w * 0.5, 90);
+
+  // English & line subtitle
+  ctx.fillStyle = '#33465c';
+  ctx.font = '600 18px Georgia, serif';
+  ctx.fillText('SEA STATION · NO. 6', w * 0.5, 134);
+
+  // Previous / Next station arrows below the divider bar
+  ctx.fillStyle = '#253549';
+  ctx.font = '500 22px "Songti SC", "PingFang SC", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('◀ 潮汐湾', 48, 206);
+  ctx.textAlign = 'right';
+  ctx.fillText('星海灯塔 ▶', w - 48, 206);
+
+  // Subtle corner brass rivets
+  ctx.fillStyle = '#7c6240';
+  for (const [rx, ry] of [[34, 34], [w - 34, 34], [34, h - 34], [w - 34, h - 34]]) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 const MATERIAL_TEX_KEYS = ['map', 'roughnessMap', 'bumpMap', 'normalMap', 'emissiveMap', 'aoMap', 'alphaMap'];
 
 export function disposeObject3D(root) {

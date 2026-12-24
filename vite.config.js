@@ -2,14 +2,10 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
-  server: {
-    port: 5173,
-    open: true,
-  },
   build: {
-    target: 'es2022',
-    outDir: 'dist',
-    assetsDir: 'assets',
+    target: 'es2020',
+    sourcemap: false,
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks: {

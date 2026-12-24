@@ -7,6 +7,10 @@ import {
   DUST_FRAG,
   SPRAY_VERT,
   SPRAY_FRAG,
+  RAIN_VERT,
+  RAIN_FRAG,
+  TEA_STEAM_VERT,
+  TEA_STEAM_FRAG,
 } from '../shaders/carriage.js';
 import {
   pushGeo,
@@ -23,6 +27,7 @@ import {
   createLinenCurtainPBR,
   createSweptCurtainGeo,
   createArmrestGeo,
+  createClockDialTexture,
   disposeObject3D,
 } from './materials.js';
 
@@ -42,6 +47,15 @@ export class CarriageInterior {
     this._godRayZ = [-4.8, -2.4, 0.0, 2.4, 4.8];
     this._lastGodRayAngle = -1;
     this._lastClockSec = -1;
+    this._teaRippleImpulse = 0.0;
+    this._teaSteamBoost = 0.0;
+
+    // Lightweight world-space interaction boxes (0 draw calls, exact ray-box testing on click)
+    this.interactiveBoxes = [
+      { id: 'tea',  box: new THREE.Box3(new THREE.Vector3(0.96, 1.22, 1.19),  new THREE.Vector3(1.16, 1.38, 1.38)) },
+      { id: 'book', box: new THREE.Box3(new THREE.Vector3(0.83, 1.21, 1.01),  new THREE.Vector3(1.14, 1.34, 1.24)) },
+      { id: 'door', box: new THREE.Box3(new THREE.Vector3(0.28, 1.32, -7.06), new THREE.Vector3(0.58, 1.78, -6.76)) },
+    ];
 
     const mahogany = createMahoganyPBR();
     const longMahogany = mahogany.clone();
@@ -449,13 +463,16 @@ export class CarriageInterior {
     this.pendantBulbInstanced.instanceMatrix.needsUpdate = true;
     this.mainCarGroup.add(this.pendantBrassInstanced, this.pendantBulbInstanced);
 
-    // 6b. Real-Time Brass Wall Clock mounted cleanly above the front doorway lintel (x=0, y=2.862, z=-6.845)
+    // 6b. Real-Time Brass Wall Clock with crisp Canvas numeral dial above the front doorway lintel
     pushCyl(bBrass, 0.128, 0.128, 0.042, 24, 0.0, 2.862, -6.845, Math.PI / 2, 0, 0);
-    pushCyl(bCeiling, 0.108, 0.108, 0.046, 24, 0.0, 2.862, -6.844, Math.PI / 2, 0, 0);
-    for (let h = 0; h < 12; h++) {
-      const a = (h / 12) * Math.PI * 2;
-      pushBox(bIron, 0.008, h % 3 === 0 ? 0.022 : 0.013, 0.006, Math.sin(a) * 0.088, 2.862 + Math.cos(a) * 0.088, -6.819, 0, 0, -a);
-    }
+    const wallClockDialMat = new THREE.MeshStandardMaterial({
+      map: createClockDialTexture(false),
+      roughness: 0.52,
+      metalness: 0.04,
+    });
+    const wallClockDial = new THREE.Mesh(new THREE.CircleGeometry(0.108, 28), wallClockDialMat);
+    wallClockDial.position.set(0.0, 2.862, -6.821);
+    this.mainCarGroup.add(wallClockDial);
     const clockHandMat = new THREE.MeshStandardMaterial({ color: '#1b1d22', roughness: 0.4, metalness: 0.6 });
     const hHandGeo = new THREE.BoxGeometry(0.011, 0.056, 0.006);
     hHandGeo.translate(0, 0.024, 0);
@@ -514,6 +531,35 @@ export class CarriageInterior {
     this.teaSurfaceMesh.position.set(1.06, 1.326, 1.285);
     this.mainCarGroup.add(this.teaSurfaceMesh);
 
+    // Subtle rising warm tea steam wisps above the porcelain teacup (14 tiny GPU particles)
+    const steamCount = 14;
+    const steamPos = new Float32Array(steamCount * 3);
+    const steamSeed = new Float32Array(steamCount);
+    for (let i = 0; i < steamCount; i++) {
+      steamPos[i * 3 + 0] = 1.06 + (Math.random() - 0.5) * 0.024;
+      steamPos[i * 3 + 1] = 1.335;
+      steamPos[i * 3 + 2] = 1.285 + (Math.random() - 0.5) * 0.024;
+      steamSeed[i] = i / steamCount;
+    }
+    const steamGeo = new THREE.BufferGeometry();
+    steamGeo.setAttribute('position', new THREE.BufferAttribute(steamPos, 3));
+    steamGeo.setAttribute('aSeed', new THREE.BufferAttribute(steamSeed, 1));
+    this.teaSteamMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio, 1.5) },
+        uSteamBoost: { value: 0.0 },
+      },
+      vertexShader: TEA_STEAM_VERT,
+      fragmentShader: TEA_STEAM_FRAG,
+    });
+    this.teaSteamPoints = new THREE.Points(steamGeo, this.teaSteamMat);
+    this.teaSteamPoints.frustumCulled = false;
+    this.mainCarGroup.add(this.teaSteamPoints);
+
     // (2) Upright vintage leather brass-clasped suitcase with rounded corners & curved handle at z = +1.20
     pushGeo(bDarkMahog, createRoundedCushionGeo(0.41, 0.35, 0.14, 0.028), -0.96, 0.80, 1.20, 0, 0.08, 0);
     pushBox(bMahog,     0.435, 0.032, 0.182, -0.96, 0.955, 1.20, 0, 0.08, 0);
@@ -562,6 +608,7 @@ export class CarriageInterior {
         uTime: { value: 0 },
         uDistance: { value: 0 },
         uSpeedNorm: { value: 1.0 },
+        uRainIntensity: { value: 0.28 },
         uSunColor: { value: new THREE.Color('#ffaa66') },
         uInteriorLampColor: { value: new THREE.Color('#ffb86c') },
       },
@@ -697,7 +744,54 @@ export class CarriageInterior {
     this.sprayPoints.frustumCulled = false;
     this.group.add(this.sprayPoints);
 
+    // 12. Exterior Slanted Sea Rain Streaks (180 GPU line segments = 1 Draw Call, hidden when clear)
+    const rainCount = 180;
+    const rainPos = new Float32Array(rainCount * 2 * 3);
+    const rainSeed = new Float32Array(rainCount * 2);
+    const rainEnd = new Float32Array(rainCount * 2);
+    for (let i = 0; i < rainCount; i++) {
+      const side = (i % 2 === 0) ? 1.0 : -1.0;
+      const rx = side * (2.3 + Math.random() * 13.5);
+      const rz = (Math.random() - 0.5) * 36.0;
+      const seed = Math.random();
+      for (let v = 0; v < 2; v++) {
+        const idx = i * 2 + v;
+        rainPos[idx * 3 + 0] = rx;
+        rainPos[idx * 3 + 1] = 3.0;
+        rainPos[idx * 3 + 2] = rz;
+        rainSeed[idx] = seed;
+        rainEnd[idx] = v;
+      }
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    rainGeo.setAttribute('aSeed', new THREE.BufferAttribute(rainSeed, 1));
+    rainGeo.setAttribute('aEnd', new THREE.BufferAttribute(rainEnd, 1));
+    this.rainMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeedNorm: { value: 1.0 },
+        uSunColor: { value: new THREE.Color('#ffaa66') },
+        uSkyHorizonColor: { value: new THREE.Color('#e88a68') },
+        uRainIntensity: { value: 0.0 },
+      },
+      vertexShader: RAIN_VERT,
+      fragmentShader: RAIN_FRAG,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
+    this.rainLines.visible = false;
+    this.rainLines.frustumCulled = false;
+    this.mainCarGroup.add(this.rainLines);
+
     this.syncWallClockToRealTime();
+  }
+
+  triggerTeaRipple() {
+    this._teaRippleImpulse = 1.0;
+    this._teaSteamBoost = 1.0;
   }
 
   syncWallClockToRealTime() {
@@ -879,12 +973,29 @@ export class CarriageInterior {
   update(
     elapsed, dt, distance, speedNorm, sunColor, sunElevation,
     railClackImpulse, timeOfDay, reducedMotion, cabinDim = 0.0,
-    horizonColor = null, nightMask = 0.0, longitudinalAccel = 0.0
+    horizonColor = null, nightMask = 0.0, longitudinalAccel = 0.0, rainIntensity = 0.0
   ) {
     this.windowGlassMat.uniforms.uTime.value = elapsed;
     this.windowGlassMat.uniforms.uDistance.value = distance;
     this.windowGlassMat.uniforms.uSpeedNorm.value = speedNorm;
+    this.windowGlassMat.uniforms.uRainIntensity.value = THREE.MathUtils.lerp(0.28, 1.0, rainIntensity);
     this.windowGlassMat.uniforms.uSunColor.value.copy(sunColor);
+
+    // Exterior sea rain streaks (0 draw calls when clear)
+    this.rainLines.visible = rainIntensity > 0.03;
+    if (this.rainLines.visible) {
+      this.rainMat.uniforms.uTime.value = elapsed;
+      this.rainMat.uniforms.uSpeedNorm.value = speedNorm;
+      this.rainMat.uniforms.uSunColor.value.copy(sunColor);
+      if (horizonColor) this.rainMat.uniforms.uSkyHorizonColor.value.copy(horizonColor);
+      this.rainMat.uniforms.uRainIntensity.value = rainIntensity;
+    }
+
+    // Tea steam wisps & interactive ripple decay
+    this._teaRippleImpulse = Math.max(0.0, this._teaRippleImpulse - dt * 1.15);
+    this._teaSteamBoost = Math.max(0.0, this._teaSteamBoost - dt * 0.22);
+    this.teaSteamMat.uniforms.uTime.value = elapsed;
+    this.teaSteamMat.uniforms.uSteamBoost.value = this._teaSteamBoost;
 
     // Sync real-time brass carriage clock & sea-breeze curtain ripple
     this.syncWallClockToRealTime();
@@ -977,9 +1088,10 @@ export class CarriageInterior {
     this.pendantBrassInstanced.instanceMatrix.needsUpdate = true;
     this.pendantBulbInstanced.instanceMatrix.needsUpdate = true;
 
-    // Gentle slosh shimmer on the teacup liquid surface
-    const teaTiltZ = (Math.sin(elapsed * 2.2) * 0.045 * speedNorm + railClackImpulse * 0.08) * motionMul;
-    const teaTiltX = (Math.cos(elapsed * 1.9) * 0.035 * speedNorm - longitudinalAccel * 0.07) * motionMul;
+    // Gentle slosh shimmer on the teacup liquid surface (plus tactile ripple when clicked)
+    const tapRipple = Math.sin(elapsed * 14.0) * 0.14 * this._teaRippleImpulse;
+    const teaTiltZ = (Math.sin(elapsed * 2.2) * 0.045 * speedNorm + railClackImpulse * 0.08 + tapRipple) * motionMul;
+    const teaTiltX = (Math.cos(elapsed * 1.9) * 0.035 * speedNorm - longitudinalAccel * 0.07 + tapRipple * 0.7) * motionMul;
     this.teaSurfaceMesh.rotation.set(-Math.PI / 2 + teaTiltX, 0, teaTiltZ);
   }
 

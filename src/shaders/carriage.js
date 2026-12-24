@@ -7,6 +7,7 @@ export const WINDOW_GLASS_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uDistance;
   uniform float uSpeedNorm;
+  uniform float uRainIntensity;
   uniform vec3 uSunColor;
   uniform vec3 uInteriorLampColor;
 
@@ -100,12 +101,14 @@ export const WINDOW_GLASS_FRAG = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 N = normalize(vNormal);
 
-    // Keep center of panoramic glass crystal clear; concentrate tiny static beads near top/bottom sill
+    // Weather-driven droplet density: sparse crisp mist in clear weather, lively rain trails in sea rain
+    float rainAmt = clamp(uRainIntensity, 0.15, 1.0);
     float sillProximity = max(smoothstep(0.26, 0.0, vWindowPos.y), smoothstep(1.26, 1.48, vWindowPos.y));
-    float staticDensity = mix(0.09, 0.32, sillProximity);
+    float staticDensity = mix(mix(0.04, 0.19, rainAmt), mix(0.16, 0.46, rainAmt), sillProximity);
+    float glideDensity = mix(0.05, 0.34, rainAmt);
 
-    vec4 dStatic = microDropLayer(vWindowPos, 0.052, staticDensity, 0.0028, 0.0058, false);
-    vec4 dGlide  = microDropLayer(vWindowPos + vec2(3.7, 1.1), 0.115, 0.16, 0.0045, 0.0086, true);
+    vec4 dStatic = microDropLayer(vWindowPos, 0.052, staticDensity, 0.0026, mix(0.0052, 0.0066, rainAmt), false);
+    vec4 dGlide  = microDropLayer(vWindowPos + vec2(3.7, 1.1), 0.112, glideDensity, 0.0042, mix(0.0078, 0.0096, rainAmt), true);
 
     vec2 refractShift = dStatic.xy + dGlide.xy;
     float pinpointSpec = dStatic.z + dGlide.z;
@@ -126,8 +129,8 @@ export const WINDOW_GLASS_FRAG = /* glsl */ `
     // Delicate lower crescent micro-shadow inside beads
     refractedScene *= (1.0 - microShadow);
 
-    // Very light condensation only within 6cm of bottom/top mahogany window sill
-    float sillMist = max(smoothstep(0.06, 0.0, vWindowPos.y), smoothstep(1.42, 1.48, vWindowPos.y)) * 0.11;
+    // Very light condensation only within 6cm of bottom/top mahogany window sill (softly richer in rain)
+    float sillMist = max(smoothstep(0.06, 0.0, vWindowPos.y), smoothstep(1.42, 1.48, vWindowPos.y)) * mix(0.07, 0.17, rainAmt);
     vec3 mistCol = mix(uSunColor, vec3(0.75, 0.82, 0.90), 0.5) * sillMist;
 
     // Grazing-angle Schlick Fresnel reflection
@@ -387,5 +390,96 @@ export const METEOR_FRAG = /* glsl */ `
 
     vec3 col = mix(vec3(0.62, 0.80, 1.0), vec3(1.0, 0.98, 0.92), clamp(vUv.x * 1.15, 0.0, 1.0));
     gl_FragColor = vec4(clamp(col * (1.8 + head * 2.5), vec3(0.0), vec3(16.0)), clamp(intensity, 0.0, 1.0));
+  }
+`;
+
+// --- 1.6e Exterior Slanted Sea Rain Streaks (1 Draw Call, hidden when clear) ---
+export const RAIN_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uSpeedNorm;
+
+  attribute float aSeed;
+  attribute float aEnd; // 0.0 = top of rain streak, 1.0 = bottom leading tip
+
+  varying float vTip;
+
+  void main() {
+    float fallRate = 1.45 + fract(aSeed * 19.7) * 0.55;
+    float cycle = fract(aSeed + uTime * fallRate);
+
+    // Originate in a cylinder band outside the carriage windows & rear deck
+    vec3 p = position;
+    float yTop = mix(6.8, -0.4, cycle);
+    float streakLen = 0.58 + 0.34 * fract(aSeed * 37.3);
+    float windZ = (0.32 + 1.15 * uSpeedNorm) * streakLen;
+    float windX = (position.x >= 0.0 ? -0.10 : 0.10) * streakLen;
+
+    p.y = yTop - aEnd * streakLen;
+    p.z = mod(p.z + uTime * (1.8 + 11.5 * uSpeedNorm) + 18.0, 36.0) - 18.0 + aEnd * windZ;
+    p.x += aEnd * windX;
+
+    vTip = aEnd;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+
+export const RAIN_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyHorizonColor;
+  uniform float uRainIntensity;
+
+  varying float vTip;
+
+  void main() {
+    vec3 col = mix(uSkyHorizonColor * 0.95 + vec3(0.22, 0.28, 0.36), uSunColor * 1.12, 0.35);
+    float alpha = mix(0.08, 0.36, vTip) * clamp(uRainIntensity, 0.0, 1.0);
+    gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(12.0)), clamp(alpha, 0.0, 0.42));
+  }
+`;
+
+// --- 1.6f Subtle Rising Warm Tea Steam Wisps above Porcelain Teacup ---
+export const TEA_STEAM_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uPixelRatio;
+
+  attribute float aSeed;
+
+  varying float vAlpha;
+
+  void main() {
+    float life = fract(aSeed + uTime * 0.28);
+    vec3 p = position;
+    p.y += life * 0.24;
+    p.x += sin(uTime * 1.6 + aSeed * 19.0 + life * 4.5) * 0.016 * life;
+    p.z += cos(uTime * 1.4 + aSeed * 27.0 + life * 3.8) * 0.018 * life + life * 0.025;
+
+    vec4 mvPos = viewMatrix * modelMatrix * vec4(p, 1.0);
+    vAlpha = smoothstep(0.0, 0.20, life) * (1.0 - smoothstep(0.45, 1.0, life));
+
+    float size = mix(10.0, 26.0, life);
+    gl_PointSize = clamp(size * uPixelRatio * (1.4 / max(-mvPos.z, 0.35)), 4.0, 38.0);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+export const TEA_STEAM_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform float uSteamBoost;
+
+  varying float vAlpha;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    float wisp = safePow(1.0 - d * 2.0, 2.2);
+    float alpha = clamp(wisp * vAlpha * (0.14 + 0.24 * uSteamBoost), 0.0, 0.42);
+    gl_FragColor = vec4(vec3(0.96, 0.90, 0.82), alpha);
   }
 `;

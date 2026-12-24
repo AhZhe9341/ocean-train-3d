@@ -27,9 +27,14 @@ export class HUDController {
     this.btnGaze = $('btn-gaze');
     this.btnSit = $('btn-sit');
     this.btnSpeed = $('btn-speed');
+    this.elControls = $('hud-controls');
+    this.btnMore = $('btn-more');
+    this.btnWeather = $('btn-weather');
     this.btnFlow = $('btn-flow');
     this.btnLamp = $('btn-lamp');
     this.btnWhistle = $('btn-whistle');
+    this.btnPiano = $('btn-piano');
+    this.btnPostcard = $('btn-postcard');
     this.btnMute = $('btn-mute');
     this.btnQuality = $('btn-quality');
     this.btnPhoto = $('btn-photo');
@@ -90,9 +95,19 @@ export class HUDController {
     this.btnGaze.addEventListener('click', () => actions.onToggleGaze(), sig);
     this.btnSit.addEventListener('click', () => actions.onToggleSit(), sig);
     this.btnSpeed.addEventListener('click', () => actions.onCycleSpeed(1), sig);
+    if (this.btnMore && this.elControls) {
+      this.btnMore.addEventListener('click', () => {
+        const expanded = this.elControls.classList.toggle('expanded');
+        this.btnMore.setAttribute('aria-expanded', String(expanded));
+        this.btnMore.textContent = expanded ? '[−] 收起' : '[+] 更多';
+      }, sig);
+    }
+    this.btnWeather.addEventListener('click', () => actions.onToggleWeather(), sig);
     this.btnFlow.addEventListener('click', () => actions.onToggleFlow(), sig);
     this.btnLamp.addEventListener('click', () => actions.onToggleLamp(), sig);
     this.btnWhistle.addEventListener('click', () => actions.onWhistle(), sig);
+    this.btnPiano.addEventListener('click', () => actions.onTogglePiano(), sig);
+    this.btnPostcard.addEventListener('click', () => actions.onExportPostcard(), sig);
     this.btnMute.addEventListener('click', () => actions.onToggleAudio(), sig);
     this.btnQuality.addEventListener('click', () => actions.onToggleQuality(), sig);
     this.btnPhoto.addEventListener('click', () => actions.onTogglePhoto(), sig);
@@ -105,8 +120,11 @@ export class HUDController {
       else if (e.code === 'Digit3') actions.onTimePreset(CONFIG.timePresets.moonlit);
       else if (e.code === 'KeyQ') actions.onCycleSpeed(1);
       else if (e.code === 'KeyR') actions.onCycleSpeed(-1);
+      else if (e.code === 'KeyT') actions.onToggleWeather();
       else if (e.code === 'KeyL') actions.onToggleLamp();
       else if (e.code === 'KeyF') actions.onWhistle();
+      else if (e.code === 'KeyN') actions.onTogglePiano();
+      else if (e.code === 'KeyK') actions.onExportPostcard();
       else if (e.code === 'KeyG') actions.onToggleQuality();
       else if (e.code === 'KeyM') actions.onToggleAudio();
       else if (e.code === 'KeyH') actions.onTogglePhoto();
@@ -152,7 +170,7 @@ export class HUDController {
     btn.setAttribute('aria-pressed', String(isActive));
   }
 
-  syncButtons({ timeOfDay, isWindowGaze, isSitting, speedIndex, autoTimeFlow, cabinDim, isMuted, quality }) {
+  syncButtons({ timeOfDay, isWindowGaze, isSitting, speedIndex, autoTimeFlow, isRaining, cabinDim, pianoEnabled, isMuted, quality }) {
     this.setBtnActive(this.btnSunset, timeOfDay < 0.35);
     this.setBtnActive(this.btnTwilight, timeOfDay >= 0.35 && timeOfDay < 0.72);
     this.setBtnActive(this.btnMoonlit, timeOfDay >= 0.72);
@@ -162,9 +180,13 @@ export class HUDController {
     const sp = CONFIG.speeds[speedIndex];
     this.btnSpeed.textContent = `[Q/R] ${sp.label}`;
     this.setBtnActive(this.btnSpeed, sp.mps > 0);
+    this.setBtnActive(this.btnWeather, isRaining);
+    this.btnWeather.textContent = isRaining ? '[T] 海雨' : '[T] 晴朗';
     this.setBtnActive(this.btnFlow, autoTimeFlow);
     this.setBtnActive(this.btnLamp, !cabinDim);
     this.btnLamp.textContent = cabinDim ? '[L] 观星微光' : '[L] 暖灯';
+    this.setBtnActive(this.btnPiano, pianoEnabled);
+    this.btnPiano.textContent = pianoEnabled ? '[N] 钢琴 · 开' : '[N] 钢琴';
     this.setBtnActive(this.btnMute, !isMuted);
     this.btnMute.textContent = isMuted ? '[M] 已静音' : '[M] 空间声场';
     this.btnQuality.textContent = `[G] ${quality.shortLabel}`;
