@@ -148,7 +148,7 @@ export class FirstPersonController {
     if (this.onStateChange) this.onStateChange();
   }
 
-  update(elapsed, dt, railClackImpulse, speedNorm) {
+  update(elapsed, dt, railClackImpulse, speedNorm, longitudinalAccel = 0.0) {
     const smooth = 1.0 - Math.exp(-dt * 4.5);
     const motionScale = this.reducedMotion ? 0.0 : 1.0;
 
@@ -200,15 +200,17 @@ export class FirstPersonController {
       const headBobY = Math.sin(this.stepCycle * 2.0) * 0.017 * Math.min(speedMag, 1.0) * motionScale;
       const headBobX = Math.cos(this.stepCycle) * 0.007 * Math.min(speedMag, 1.0) * motionScale;
       const trainSwayY = (Math.sin(elapsed * 2.4) * 0.004 * speedNorm - railClackImpulse * 0.007) * motionScale;
+      const inertiaZ = longitudinalAccel * 0.032 * motionScale;
+      const inertiaPitch = longitudinalAccel * 0.014 * Math.cos(this.yaw) * motionScale;
 
       this._targetPos.set(
         this.playerPos.x + headBobX,
         1.94 + headBobY + trainSwayY,
-        this.playerPos.z
+        this.playerPos.z + inertiaZ
       );
 
       this.camera.position.lerp(this._targetPos, 1.0 - Math.exp(-dt * 12.0));
-      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.pitch, 1.0 - Math.exp(-dt * 16.0));
+      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.pitch + inertiaPitch, 1.0 - Math.exp(-dt * 16.0));
       this.camera.rotation.y = this.lerpAngle(this.camera.rotation.y, this.yaw, 1.0 - Math.exp(-dt * 16.0));
       this.camera.rotation.z = THREE.MathUtils.lerp(
         this.camera.rotation.z,
@@ -218,8 +220,9 @@ export class FirstPersonController {
     } else if (this.isSitting) {
       this._targetPos.copy(this.sitAnchorPos);
       this._targetPos.y += (Math.sin(elapsed * 2.1) * 0.003 * speedNorm - railClackImpulse * 0.005) * motionScale;
+      this._targetPos.z += longitudinalAccel * 0.020 * motionScale;
       this.camera.position.lerp(this._targetPos, smooth);
-      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.pitch, 1.0 - Math.exp(-dt * 14.0));
+      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, this.pitch + longitudinalAccel * 0.010 * Math.cos(this.yaw) * motionScale, 1.0 - Math.exp(-dt * 14.0));
       this.camera.rotation.y = this.lerpAngle(this.camera.rotation.y, this.yaw, 1.0 - Math.exp(-dt * 14.0));
       this.camera.rotation.z = THREE.MathUtils.lerp(
         this.camera.rotation.z,

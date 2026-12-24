@@ -5,6 +5,8 @@ import {
   LIGHTHOUSE_BEAM_FRAG,
   DUST_VERT,
   DUST_FRAG,
+  SPRAY_VERT,
+  SPRAY_FRAG,
 } from '../shaders/carriage.js';
 import {
   pushGeo,
@@ -16,6 +18,11 @@ import {
   createFloorWithContactAO,
   createEmeraldVelvetPBR,
   createRoundedCushionGeo,
+  createArchedVaultGeo,
+  createArchLunetteGeo,
+  createLinenCurtainPBR,
+  createSweptCurtainGeo,
+  createArmrestGeo,
   disposeObject3D,
 } from './materials.js';
 
@@ -28,8 +35,13 @@ export class CarriageInterior {
     this.glassScene = new THREE.Scene(); // Dedicated refractive glass + interior god-rays overlay
     this.straps = [];
     this._strapDummy = new THREE.Object3D();
+    this._pendants = [
+      { z: -2.8, angleZ: 0, velZ: 0, angleX: 0, velX: 0, phase: 0.4 },
+      { z:  2.8, angleZ: 0, velZ: 0, angleX: 0, velX: 0, phase: 1.9 },
+    ];
     this._godRayZ = [-4.8, -2.4, 0.0, 2.4, 4.8];
     this._lastGodRayAngle = -1;
+    this._lastClockSec = -1;
 
     const mahogany = createMahoganyPBR();
     const longMahogany = mahogany.clone();
@@ -62,11 +74,36 @@ export class CarriageInterior {
       roughness: 0.78,
       metalness: 0.02,
     });
-    const linenCurtainMat = new THREE.MeshStandardMaterial({
-      color: '#8f3a2e',
-      roughness: 0.86,
-      metalness: 0.0,
-    });
+    this.curtainUniforms = {
+      uTime: { value: 0 },
+      uBreeze: { value: 0.45 },
+    };
+    const linenCurtainMat = createLinenCurtainPBR();
+    linenCurtainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.curtainUniforms.uTime;
+      shader.uniforms.uBreeze = this.curtainUniforms.uBreeze;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform float uBreeze;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float cDrop = clamp((2.83 - transformed.y) / 1.22, 0.0, 1.0);
+          float cTiePin = 1.0 - 0.84 * exp(-pow(max(abs(cDrop - 0.64) / 0.13, 1e-4), 2.0));
+          float cEdgeFree = smoothstep(0.05, 0.95, uv.x);
+          float cDraft = 0.55 + 0.90 * smoothstep(-3.0, 6.2, transformed.z);
+          float cSide = transformed.x >= 0.0 ? 1.0 : -1.0;
+          float cWave1 = sin(uTime * 2.15 + transformed.z * 0.90 - cDrop * 3.8);
+          float cWave2 = cos(uTime * 3.40 + transformed.z * 1.85 - cDrop * 5.6) * 0.45;
+          float cAmp = smoothstep(0.0, 0.18, cDrop) * cTiePin * (0.35 + 0.65 * cEdgeFree) * cDraft * uBreeze;
+          transformed.x -= cSide * (0.014 + 0.024 * cWave1 + 0.011 * cWave2) * cAmp;
+          transformed.z += (0.014 * cWave1 + 0.008 * cWave2) * cAmp;`
+        );
+    };
     const lampBulbMat = new THREE.MeshStandardMaterial({
       color: '#fff4da',
       emissive: new THREE.Color('#ffb866'),
@@ -110,9 +147,12 @@ export class CarriageInterior {
     mainFloor.receiveShadow = true;
     this.mainCarGroup.add(mainFloor);
 
-    pushBox(bCeiling, 2.90, 0.14, 14.0, 0, 3.08, 0);
+    // Gracefully arched barrel-vault ceiling (springs from y=2.95 at side walls to y=3.22 apex)
+    pushGeo(bCeiling, createArchedVaultGeo(1.44, 0.27, 0.12, 14.0, 14), 0, 2.95, 0);
+    // Longitudinal wooden ceiling spine strip & decorative arched cross-ribs
+    pushBox(bMahog, 0.16, 0.045, 13.9, 0, 3.205, 0);
     for (let z = -6.0; z <= 6.0; z += 2.4) {
-      pushBox(bMahog, 2.78, 0.09, 0.16, 0, 2.98, z);
+      pushGeo(bMahog, createArchedVaultGeo(1.36, 0.26, 0.075, 0.15, 12), 0, 2.915, z);
     }
 
     // 2. Symmetric Left (-X) & Right (+X) Panoramic Windows, Rounded Velvet Seats, Luggage Racks & Curtains
@@ -121,37 +161,82 @@ export class CarriageInterior {
       pushBox(bLongMahog, 0.16, 0.26, 14.0, side * 1.36, 2.94, 0);
       pushBox(bLongMahog, 0.24, 0.055, 13.8, side * 1.30, 1.54, 0);
 
+      // Decorative cove crown molding cornice & lower baseboard trim along both walls
+      pushBox(bMahog, 0.08, 0.07, 13.8, side * 1.26, 2.86, 0);
+      pushBox(bDarkMahog, 0.05, 0.10, 13.8, side * 1.28, 0.67, 0);
+      // Continuous brass curtain rod spanning all panoramic windows beneath the upper cornice
+      pushCyl(bBrass, 0.010, 0.010, 12.6, 10, side * 1.245, 2.845, 0, Math.PI / 2, 0, 0);
+
       for (let z = -6.0; z <= 6.0; z += 2.4) {
+        // Molded window pillar with decorative capital, plinth blocks & brass curtain rod bracket
         pushBox(bMahog, 0.18, 1.52, 0.22, side * 1.36, 2.26, z);
-        // Draped linen curtains framing each pillar
-        pushCyl(bCurtain, 0.048, 0.072, 1.36, 8, side * 1.24, 2.24, z + 0.17);
-        pushCyl(bCurtain, 0.048, 0.072, 1.36, 8, side * 1.24, 2.24, z - 0.17);
-        // Brass wall sconce fixture on each pillar
-        pushCyl(bBrass, 0.022, 0.022, 0.14, 8, side * 1.24, 2.15, z);
-        pushGeo(bLamp, new THREE.SphereGeometry(0.042, 10, 8), side * 1.24, 2.26, z);
+        pushBox(bDarkMahog, 0.20, 0.07, 0.26, side * 1.34, 2.80, z);
+        pushBox(bDarkMahog, 0.20, 0.07, 0.26, side * 1.34, 1.59, z);
+        pushBox(bBrass, 0.055, 0.024, 0.026, side * 1.265, 2.845, z);
+
+        // Swept-back pleated linen curtains framing each panoramic window + 5 brass rings + tieback loop & tassel
+        for (const zDir of [-1, 1]) {
+          const anchorZ = z + zDir * 0.11;
+          if (anchorZ + zDir * 0.46 < -6.15 || anchorZ + zDir * 0.46 > 6.15) continue;
+          pushGeo(bCurtain, createSweptCurtainGeo(side, zDir, 0.46, 0.13, 0.22, 1.22, 22, 14), side * 1.245, 2.220, anchorZ);
+
+          // 5 visible brass curtain rings threaded around the curtain rod along the top header
+          for (let r = 0; r < 5; r++) {
+            const ringZ = anchorZ + zDir * (0.035 + r * 0.102);
+            pushGeo(bBrass, new THREE.TorusGeometry(0.018, 0.0042, 6, 12), side * 1.245, 2.845, ringZ);
+          }
+
+          // Golden brass tieback strap cinching the curtain waist (y = 2.05m) back to pillar hook + hanging tassel
+          const tieZ = anchorZ + zDir * 0.068;
+          pushBox(bBrass, 0.068, 0.028, 0.145, side * 1.225, 2.05, tieZ);
+          pushCyl(bBrass, 0.012, 0.012, 0.035, 8, side * 1.255, 2.05, anchorZ - zDir * 0.01, 0, 0, Math.PI / 2);
+          pushGeo(bBrass, new THREE.SphereGeometry(0.014, 8, 6), side * 1.195, 2.02, anchorZ + zDir * 0.132);
+          pushGeo(bBrass, new THREE.ConeGeometry(0.016, 0.055, 8), side * 1.195, 1.975, anchorZ + zDir * 0.132);
+        }
+
+        // Luggage rack brass bracket bolted directly into each structural window pillar (zero curtain collision!)
+        pushBox(bBrass, 0.36, 0.018, 0.028, side * 1.11, 2.70, z);
+        pushBox(bBrass, 0.024, 0.18, 0.034, side * 1.275, 2.62, z);
+        pushBox(bBrass, 0.30, 0.014, 0.018, side * 1.14, 2.62, z, 0, 0, -side * 0.56);
+
+        // Ornate brass wall sconce: rosette backplate, curved neck, tulip socket cup & frosted globe
+        pushCyl(bBrass, 0.044, 0.044, 0.018, 12, side * 1.275, 2.13, z, 0, 0, Math.PI / 2);
+        pushBox(bBrass, 0.068, 0.018, 0.018, side * 1.24, 2.13, z);
+        pushCyl(bBrass, 0.012, 0.016, 0.095, 8, side * 1.21, 2.17, z);
+        pushCyl(bBrass, 0.032, 0.016, 0.035, 10, side * 1.21, 2.225, z);
+        pushGeo(bLamp, new THREE.SphereGeometry(0.046, 12, 10), side * 1.21, 2.275, z);
       }
 
-      // Brass window latches & overhead luggage rack bars
+      // Brass window latches & triple overhead luggage rack bars
       for (let z = -4.8; z <= 4.8; z += 2.4) {
-        pushBox(bBrass, 0.03, 0.045, 0.09, side * 1.24, 1.58, z);
-        pushBox(bBrass, 0.34, 0.018, 0.028, side * 1.12, 2.70, z - 0.95);
-        pushBox(bBrass, 0.34, 0.018, 0.028, side * 1.12, 2.70, z + 0.95);
+        pushBox(bBrass, 0.032, 0.045, 0.09, side * 1.24, 1.58, z);
+        pushCyl(bBrass, 0.012, 0.012, 0.06, 8, side * 1.22, 1.58, z, Math.PI / 2, 0, 0);
       }
-      pushCyl(bBrass, 0.014, 0.014, 13.2, 10, side * 0.96, 2.70, 0, Math.PI / 2, 0, 0);
-      pushCyl(bBrass, 0.010, 0.010, 13.2, 8, side * 1.12, 2.70, 0, Math.PI / 2, 0, 0);
+      pushCyl(bBrass, 0.015, 0.015, 13.2, 10, side * 0.95, 2.70, 0, Math.PI / 2, 0, 0);
+      pushCyl(bBrass, 0.010, 0.010, 13.2, 8, side * 1.06, 2.70, 0, Math.PI / 2, 0, 0);
+      pushCyl(bBrass, 0.010, 0.010, 13.2, 8, side * 1.17, 2.70, 0, Math.PI / 2, 0, 0);
 
-      // Rounded Emerald Velvet Bench Seats with Mahogany Armrests
+      // Rounded Emerald Velvet Bench Seats with Sculpted Scrolled Mahogany Armrests & Plinth Trim
       for (let z = -4.8; z <= 4.8; z += 2.4) {
         pushBox(bDarkMahog, 0.58, 0.36, 1.92, side * 0.98, 0.80, z);
+        pushBox(bMahog,     0.60, 0.05, 1.94, side * 0.97, 0.96, z);
+        pushBox(bBrass,     0.016, 0.035, 1.88, side * 0.68, 0.65, z);
         pushGeo(bVelvet, createRoundedCushionGeo(0.60, 0.14, 1.88, 0.055), side * 0.95, 1.04, z);
         pushGeo(bVelvet, createRoundedCushionGeo(0.14, 0.54, 1.88, 0.055), side * 1.21, 1.34, z, 0, 0, -side * 0.1);
-        // End armrests
-        pushBox(bMahog, 0.56, 0.24, 0.055, side * 0.98, 1.14, z - 0.98);
-        pushBox(bMahog, 0.56, 0.24, 0.055, side * 0.98, 1.14, z + 0.98);
+        // Sculpted curved-scroll armrests + brass armrest nose caps
+        for (const aOff of [-0.98, 0.98]) {
+          pushGeo(bMahog, createArmrestGeo(0.56, 0.24, 0.048, side), side * 0.98, 1.14, z + aOff);
+          pushCyl(bBrass, 0.018, 0.018, 0.068, 8, side * 0.72, 1.23, z + aOff, Math.PI / 2, 0, 0);
+        }
       }
 
-      // Overhead Brass Handrail & Swinging Leather Straps (instanced below: 36 -> 2 draw calls)
+      // Overhead Brass Handrail anchored to arched ceiling ribs by vertical brass stanchion hangers
       pushCyl(bBrass, 0.018, 0.018, 12.4, 12, side * 0.62, 2.74, 0, Math.PI / 2, 0, 0);
+      for (let z = -6.0; z <= 6.0; z += 2.4) {
+        pushCyl(bBrass, 0.012, 0.012, 0.42, 8, side * 0.62, 2.95, z);
+        pushCyl(bBrass, 0.034, 0.028, 0.028, 10, side * 0.62, 3.14, z);
+        pushCyl(bBrass, 0.025, 0.025, 0.036, 10, side * 0.62, 2.74, z, Math.PI / 2, 0, 0);
+      }
       for (let z = -4.8; z <= 4.8; z += 1.2) {
         this.straps.push({
           pos: new THREE.Vector3(side * 0.62, 2.74, z),
@@ -188,10 +273,11 @@ export class CarriageInterior {
     this.ringInstanced.instanceMatrix.needsUpdate = true;
     this.mainCarGroup.add(this.strapInstanced, this.ringInstanced);
 
-    // 3. Front Bulkhead (z = -6.95): Clear Mullioned Glass Door looking straight into Front Coupled Carriage
+    // 3. Front Bulkhead (z = -6.95): Clear Mullioned Glass Door + Arched Vault Lunette Transom
     pushBox(bDarkMahog, 0.92, 2.46, 0.16, -0.99, 1.85, -6.95);
     pushBox(bDarkMahog, 0.92, 2.46, 0.16,  0.99, 1.85, -6.95);
     pushBox(bDarkMahog, 1.06, 0.42, 0.16,  0.00, 2.87, -6.95);
+    pushGeo(bDarkMahog, createArchLunetteGeo(1.42, 0.28, 0.16, 12), 0.00, 2.95, -6.95);
     pushBox(bMahog, 0.07, 2.08, 0.20, -0.52, 1.66, -6.95);
     pushBox(bMahog, 0.07, 2.08, 0.20,  0.52, 1.66, -6.95);
     pushBox(bMahog, 1.12, 0.07, 0.20,  0.00, 2.68, -6.95);
@@ -227,29 +313,40 @@ export class CarriageInterior {
     pushBox(bRubber, 1.32, 0.18, 0.82,  0.00, 2.78, -7.42);
     pushBox(bIron,   1.16, 0.08, 0.84,  0.00, 0.60, -7.42);
 
-    // 4. Rear Bulkhead (z = +6.95): True Open "ㄇ" Archway + Permanently Slid-Open Glass Door (NO black blocking wall!)
+    // 4. Rear Bulkhead (z = +6.95): True Open "ㄇ" Archway + Arched Vault Lunette + Permanently Slid-Open Glass Door
     pushBox(bDarkMahog, 0.91, 2.46, 0.16, -0.995, 1.85, 6.95);
     pushBox(bDarkMahog, 0.91, 2.46, 0.16,  0.995, 1.85, 6.95);
     pushBox(bDarkMahog, 1.08, 0.36, 0.16,  0.00,  2.90, 6.95);
+    pushGeo(bDarkMahog, createArchLunetteGeo(1.42, 0.28, 0.16, 12), 0.00, 2.95, 6.95);
     // Molded mahogany doorway jambs & lintel trim
     pushBox(bMahog, 0.07, 2.12, 0.20, -0.54, 1.68, 6.95);
     pushBox(bMahog, 0.07, 2.12, 0.20,  0.54, 1.68, 6.95);
     pushBox(bMahog, 1.16, 0.07, 0.20,  0.00, 2.72, 6.95);
-    // Brushed brass floor threshold sill plate & upper sliding door rail
+    // Brushed brass floor threshold sill plate & upper sliding door rail (cleanly inside exterior wall x >= -1.28)
     pushBox(bBrass, 1.06, 0.024, 0.22, 0.00, 0.632, 6.95);
-    pushBox(bIron,  2.10, 0.045, 0.05, -0.45, 2.77, 6.83);
+    pushBox(bIron,  1.88, 0.045, 0.05, -0.34, 2.76, 6.83);
 
-    // Permanently Slid-Open Mahogany-Framed Glass Door parked cleanly to the left (x = -0.96, clear of doorway)
-    pushBox(bMahog, 0.92, 0.84, 0.055, -0.96, 1.05, 6.83);
-    pushBox(bMahog, 0.08, 2.06, 0.06,  -1.38, 1.66, 6.83);
-    pushBox(bMahog, 0.08, 2.06, 0.06,  -0.54, 1.66, 6.83);
-    pushBox(bMahog, 0.92, 0.08, 0.06,  -0.96, 2.66, 6.83);
-    pushBox(bMahog, 0.035, 1.15, 0.04, -0.96, 2.05, 6.83);
-    pushBox(bMahog, 0.78, 0.035, 0.04, -0.96, 2.22, 6.83);
-    pushBox(bBrass, 0.032, 0.24, 0.10, -0.54, 1.52, 6.83);
+    // Permanently Slid-Open Mahogany-Framed Glass Door (matching front door recessed wainscot, rollers & D-handle)
+    pushBox(bMahog, 0.09,  2.04, 0.06,  -1.315, 1.66, 6.83);
+    pushBox(bMahog, 0.09,  2.04, 0.06,  -0.565, 1.66, 6.83);
+    pushBox(bMahog, 0.66,  0.10, 0.06,  -0.94,  2.63, 6.83);
+    pushBox(bMahog, 0.66,  0.10, 0.068, -0.94,  1.45, 6.83);
+    pushBox(bMahog, 0.66,  0.14, 0.06,  -0.94,  0.71, 6.83);
+    pushBox(bDarkMahog, 0.66, 0.64, 0.036, -0.94, 1.09, 6.83);
+    pushBox(bMahog, 0.032, 1.08, 0.042, -0.94,  2.04, 6.83);
+    pushBox(bMahog, 0.68,  0.032, 0.042, -0.94, 2.20, 6.83);
+    // Iron overhead roller hangers connecting door top rail to sliding track
+    for (const rx of [-1.20, -0.68]) {
+      pushBox(bIron, 0.042, 0.11, 0.068, rx, 2.715, 6.83);
+    }
+    // 3D brass D-shaped pull handle on the right stile facing cabin (-Z)
+    pushBox(bBrass, 0.040, 0.28,  0.012, -0.565, 1.54, 6.794);
+    pushBox(bBrass, 0.018, 0.20,  0.020, -0.565, 1.54, 6.758);
+    pushBox(bBrass, 0.018, 0.020, 0.038, -0.565, 1.63, 6.776);
+    pushBox(bBrass, 0.018, 0.020, 0.038, -0.565, 1.45, 6.776);
 
-    const rearSlidingDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 1.14), doorGlassMat);
-    rearSlidingDoorGlass.position.set(-0.96, 2.05, 6.83);
+    const rearSlidingDoorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 1.08), doorGlassMat);
+    rearSlidingDoorGlass.position.set(-0.94, 2.04, 6.83);
     this.mainCarGroup.add(rearSlidingDoorGlass);
 
     // Warm interior spill light illuminating the wooden balcony threshold
@@ -260,15 +357,22 @@ export class CarriageInterior {
     // 5. Walkable Rear Open-Air Observation Deck (z ∈ [7.0, 10.6])
     pushBox(bDarkMahog, 2.72, 0.14, 3.65, 0, 0.55, 8.80);
     pushBox(bIron,      2.76, 0.12, 3.70, 0, 0.44, 8.80);
-    // Partial canopy roof overhang over front portion of balcony
-    pushBox(bDarkMahog, 2.86, 0.12, 1.35, 0, 3.06, 7.65);
-    pushCyl(bIron, 0.036, 0.036, 2.44, 10, -1.26, 1.82, 8.22);
-    pushCyl(bIron, 0.036, 0.036, 2.44, 10,  1.26, 1.82, 8.22);
+    // Arched canopy roof overhang matching cabin barrel vault + decorative wrought-iron support posts & corner braces
+    pushGeo(bDarkMahog, createArchedVaultGeo(1.44, 0.27, 0.11, 1.42, 14), 0, 2.95, 7.68);
+    pushGeo(bMahog, createArchedVaultGeo(1.44, 0.27, 0.055, 0.10, 14), 0, 2.92, 8.36);
+    for (const sx of [-1, 1]) {
+      pushCyl(bIron, 0.036, 0.042, 2.38, 10, sx * 1.26, 1.80, 8.22);
+      pushCyl(bBrass, 0.056, 0.056, 0.06, 10, sx * 1.26, 2.92, 8.22);
+      pushBox(bIron, 0.03, 0.03, 0.42, sx * 1.26, 2.82, 8.05, 0.72, 0, 0);
+    }
 
-    // Wrap-around mahogany & wrought iron observation railing (y = 1.58m top handrail)
-    pushBox(bMahog, 0.09, 0.06, 3.58, -1.28, 1.58, 8.80);
-    pushBox(bMahog, 0.09, 0.06, 3.58,  1.28, 1.58, 8.80);
-    pushBox(bMahog, 2.66, 0.06, 0.09,  0.00, 1.58, 10.54);
+    // Wrap-around mahogany & wrought-iron observation railing with decorative upper frieze rings
+    pushBox(bMahog, 0.095, 0.06, 3.60, -1.28, 1.58, 8.80);
+    pushBox(bMahog, 0.095, 0.06, 3.60,  1.28, 1.58, 8.80);
+    pushBox(bMahog, 2.68,  0.06, 0.095, 0.00, 1.58, 10.54);
+    pushBox(bIron,  0.038, 0.032, 3.54, -1.28, 1.38, 8.80);
+    pushBox(bIron,  0.038, 0.032, 3.54,  1.28, 1.38, 8.80);
+    pushBox(bIron,  2.60,  0.032, 0.038, 0.00, 1.38, 10.54);
     pushBox(bIron,  0.04, 0.04, 3.54, -1.28, 0.78, 8.80);
     pushBox(bIron,  0.04, 0.04, 3.54,  1.28, 0.78, 8.80);
     pushBox(bIron,  2.60, 0.04, 0.04,  0.00, 0.78, 10.54);
@@ -276,23 +380,151 @@ export class CarriageInterior {
     for (let z = 7.2; z <= 10.54; z += 0.42) {
       pushCyl(bIron, 0.015, 0.015, 0.94, 8, -1.28, 1.09, z);
       pushCyl(bIron, 0.015, 0.015, 0.94, 8,  1.28, 1.09, z);
+      if (z + 0.21 < 10.45) {
+        pushGeo(bIron, new THREE.TorusGeometry(0.062, 0.010, 6, 12), -1.28, 1.465, z + 0.21, 0, Math.PI / 2, 0);
+        pushGeo(bIron, new THREE.TorusGeometry(0.062, 0.010, 6, 12),  1.28, 1.465, z + 0.21, 0, Math.PI / 2, 0);
+      }
     }
     for (let x = -1.04; x <= 1.05; x += 0.345) {
       pushCyl(bIron, 0.015, 0.015, 0.94, 8, x, 1.09, 10.54);
+      if (x + 0.172 < 1.08) {
+        pushGeo(bIron, new THREE.TorusGeometry(0.062, 0.010, 6, 12), x + 0.172, 1.465, 10.54);
+      }
     }
-    // Corner brass finials & warm red rear marker lanterns
+    // Turned brass ball finials & detailed hooded railway tail lanterns
+    const finialPts = [
+      new THREE.Vector2(0.001, 0.00),
+      new THREE.Vector2(0.042, 0.00),
+      new THREE.Vector2(0.032, 0.025),
+      new THREE.Vector2(0.020, 0.042),
+      new THREE.Vector2(0.040, 0.072),
+      new THREE.Vector2(0.042, 0.095),
+      new THREE.Vector2(0.022, 0.118),
+      new THREE.Vector2(0.001, 0.128),
+    ];
     for (const sx of [-1, 1]) {
-      pushBox(bBrass, 0.08, 0.08, 0.08, sx * 1.28, 1.64, 10.54);
-      pushCyl(bIron, 0.09, 0.09, 0.24, 12, sx * 1.22, 1.72, 10.54);
-      pushGeo(bTailLamp, new THREE.SphereGeometry(0.062, 10, 8), sx * 1.22, 1.72, 10.62);
+      pushCyl(bIron, 0.042, 0.045, 0.98, 10, sx * 1.28, 1.08, 10.54);
+      pushGeo(bBrass, new THREE.LatheGeometry(finialPts, 12), sx * 1.28, 1.605, 10.54);
+      // Hooded iron tail-lamp housing with chimney cap, brass bezel ring & ruby lens
+      pushBox(bIron, 0.04, 0.04, 0.12, sx * 1.16, 1.66, 10.58);
+      pushBox(bIron, 0.14, 0.20, 0.14, sx * 1.16, 1.78, 10.62);
+      pushCyl(bIron, 0.04, 0.085, 0.07, 10, sx * 1.16, 1.91, 10.62);
+      pushCyl(bBrass, 0.072, 0.072, 0.032, 14, sx * 1.16, 1.78, 10.69, Math.PI / 2, 0, 0);
+      pushGeo(bTailLamp, new THREE.SphereGeometry(0.056, 12, 10), sx * 1.16, 1.78, 10.70);
     }
 
-    // 6. Vintage Tulip Ceiling Pendant Lamps in Main Carriage
-    for (const z of [-2.8, 2.8]) {
-      pushCyl(bBrass, 0.016, 0.016, 0.22, 10, 0, 2.92, z);
-      pushGeo(bBrass, new THREE.ConeGeometry(0.16, 0.10, 16, 1, true), 0, 2.81, z);
-      pushGeo(bLamp, new THREE.SphereGeometry(0.064, 12, 10), 0, 2.75, z);
+    // 6. Physically Swaying Vintage Lathe-Turned Tulip Ceiling Pendant Lamps (attached to vault apex y = 3.20m)
+    const pBrassBucket = [];
+    const tulipShadePts = [
+      new THREE.Vector2(0.022,  0.00),
+      new THREE.Vector2(0.036, -0.025),
+      new THREE.Vector2(0.075, -0.055),
+      new THREE.Vector2(0.145, -0.095),
+      new THREE.Vector2(0.175, -0.125),
+      new THREE.Vector2(0.165, -0.130),
+      new THREE.Vector2(0.132, -0.098),
+      new THREE.Vector2(0.028, -0.030),
+    ];
+    pushCyl(pBrassBucket, 0.082, 0.062, 0.038, 16, 0, -0.015, 0);
+    pushCyl(pBrassBucket, 0.014, 0.014, 0.34, 10, 0, -0.19, 0);
+    pushGeo(pBrassBucket, new THREE.SphereGeometry(0.028, 10, 8), 0, -0.22, 0);
+    pushGeo(pBrassBucket, new THREE.LatheGeometry(tulipShadePts, 18), 0, -0.34, 0);
+    const pBrassMerged = createMergedMesh(pBrassBucket, agedBrass);
+    const pBulbGeo = new THREE.SphereGeometry(0.066, 14, 12);
+    pBulbGeo.translate(0, -0.45, 0);
+    this.pendantBrassInstanced = new THREE.InstancedMesh(pBrassMerged.geometry, agedBrass, this._pendants.length);
+    this.pendantBulbInstanced = new THREE.InstancedMesh(pBulbGeo, lampBulbMat, this._pendants.length);
+    this.pendantBrassInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.pendantBulbInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.pendantBrassInstanced.frustumCulled = false;
+    this.pendantBulbInstanced.frustumCulled = false;
+    for (let i = 0; i < this._pendants.length; i++) {
+      this._strapDummy.position.set(0, 3.20, this._pendants[i].z);
+      this._strapDummy.rotation.set(0, 0, 0);
+      this._strapDummy.updateMatrix();
+      this.pendantBrassInstanced.setMatrixAt(i, this._strapDummy.matrix);
+      this.pendantBulbInstanced.setMatrixAt(i, this._strapDummy.matrix);
     }
+    this.pendantBrassInstanced.instanceMatrix.needsUpdate = true;
+    this.pendantBulbInstanced.instanceMatrix.needsUpdate = true;
+    this.mainCarGroup.add(this.pendantBrassInstanced, this.pendantBulbInstanced);
+
+    // 6b. Real-Time Brass Wall Clock mounted cleanly above the front doorway lintel (x=0, y=2.862, z=-6.845)
+    pushCyl(bBrass, 0.128, 0.128, 0.042, 24, 0.0, 2.862, -6.845, Math.PI / 2, 0, 0);
+    pushCyl(bCeiling, 0.108, 0.108, 0.046, 24, 0.0, 2.862, -6.844, Math.PI / 2, 0, 0);
+    for (let h = 0; h < 12; h++) {
+      const a = (h / 12) * Math.PI * 2;
+      pushBox(bIron, 0.008, h % 3 === 0 ? 0.022 : 0.013, 0.006, Math.sin(a) * 0.088, 2.862 + Math.cos(a) * 0.088, -6.819, 0, 0, -a);
+    }
+    const clockHandMat = new THREE.MeshStandardMaterial({ color: '#1b1d22', roughness: 0.4, metalness: 0.6 });
+    const hHandGeo = new THREE.BoxGeometry(0.011, 0.056, 0.006);
+    hHandGeo.translate(0, 0.024, 0);
+    this.carriageHourHand = new THREE.Mesh(hHandGeo, clockHandMat);
+    this.carriageHourHand.position.set(0.0, 2.862, -6.816);
+    const mHandGeo = new THREE.BoxGeometry(0.008, 0.082, 0.006);
+    mHandGeo.translate(0, 0.036, 0);
+    this.carriageMinuteHand = new THREE.Mesh(mHandGeo, clockHandMat);
+    this.carriageMinuteHand.position.set(0.0, 2.862, -6.812);
+    pushCyl(bBrass, 0.011, 0.011, 0.016, 10, 0.0, 2.862, -6.814, Math.PI / 2, 0, 0);
+    this.mainCarGroup.add(this.carriageHourHand, this.carriageMinuteHand);
+
+    // 6c. Lived-In Journey Narrative Props (merged into static buckets + 1 animated tea liquid disc)
+    // (1) Vintage brass-bracketed mahogany side table on right side at z = +1.20 (clear of corridor & curtains)
+    pushBox(bMahog, 0.44, 0.034, 0.34, 1.02, 1.243, 1.20);
+    pushBox(bDarkMahog, 0.05, 0.61, 0.05, 0.90, 0.925, 1.20);
+    pushBox(bBrass, 0.36, 0.024, 0.024, 1.06, 1.12, 1.20, 0, 0, 0.56);
+    // Open cream-paged leather-bound book + small tucked train ticket on the side table (top y = 1.26)
+    pushBox(bDarkMahog, 0.23, 0.012, 0.16, 1.01, 1.266, 1.12, 0, 0.18, 0);
+    pushBox(bCeiling,   0.105, 0.016, 0.145, 0.955, 1.276, 1.128, 0, 0.18, -0.07);
+    pushBox(bCeiling,   0.105, 0.016, 0.145, 1.060, 1.276, 1.110, 0, 0.18,  0.07);
+    pushBox(bBrass,     0.048, 0.005, 0.024, 0.895, 1.264, 1.235, 0, -0.42, 0);
+    // Lathe-turned porcelain saucer & footed curved teacup + gently sloshing glossy amber tea surface
+    const saucerPts = [
+      new THREE.Vector2(0.001, 0.000),
+      new THREE.Vector2(0.036, 0.000),
+      new THREE.Vector2(0.056, 0.007),
+      new THREE.Vector2(0.068, 0.015),
+      new THREE.Vector2(0.065, 0.017),
+      new THREE.Vector2(0.035, 0.006),
+      new THREE.Vector2(0.001, 0.005),
+    ];
+    const cupPts = [
+      new THREE.Vector2(0.001, 0.000),
+      new THREE.Vector2(0.024, 0.000),
+      new THREE.Vector2(0.026, 0.008),
+      new THREE.Vector2(0.038, 0.034),
+      new THREE.Vector2(0.044, 0.066),
+      new THREE.Vector2(0.040, 0.066),
+      new THREE.Vector2(0.035, 0.036),
+      new THREE.Vector2(0.022, 0.010),
+      new THREE.Vector2(0.001, 0.008),
+    ];
+    pushGeo(bCeiling, new THREE.LatheGeometry(saucerPts, 16), 1.06, 1.260, 1.285);
+    pushGeo(bCeiling, new THREE.LatheGeometry(cupPts, 16), 1.06, 1.268, 1.285);
+    pushGeo(bCeiling, new THREE.TorusGeometry(0.017, 0.0042, 6, 12, Math.PI), 1.022, 1.304, 1.285, 0, 0, Math.PI / 2);
+    const teaMat = new THREE.MeshPhysicalMaterial({
+      color: '#5a2b12',
+      roughness: 0.08,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+    });
+    this.teaSurfaceMesh = new THREE.Mesh(new THREE.CircleGeometry(0.036, 14), teaMat);
+    this.teaSurfaceMesh.rotation.x = -Math.PI / 2;
+    this.teaSurfaceMesh.position.set(1.06, 1.326, 1.285);
+    this.mainCarGroup.add(this.teaSurfaceMesh);
+
+    // (2) Upright vintage leather brass-clasped suitcase with rounded corners & curved handle at z = +1.20
+    pushGeo(bDarkMahog, createRoundedCushionGeo(0.41, 0.35, 0.14, 0.028), -0.96, 0.80, 1.20, 0, 0.08, 0);
+    pushBox(bMahog,     0.435, 0.032, 0.182, -0.96, 0.955, 1.20, 0, 0.08, 0);
+    pushBox(bBrass,     0.028, 0.365, 0.188, -1.07, 0.80, 1.208, 0, 0.08, 0);
+    pushBox(bBrass,     0.028, 0.365, 0.188, -0.85, 0.80, 1.192, 0, 0.08, 0);
+    pushBox(bBrass,     0.042, 0.035, 0.194, -1.07, 0.955, 1.208, 0, 0.08, 0);
+    pushBox(bBrass,     0.042, 0.035, 0.194, -0.85, 0.955, 1.192, 0, 0.08, 0);
+    pushGeo(bBrass, new THREE.TorusGeometry(0.055, 0.011, 6, 12, Math.PI), -0.96, 0.975, 1.20, 0, 0.08, 0);
+    // (3) Small vintage travel satchel resting naturally on the left bench cushion at z = -2.15
+    pushBox(bDarkMahog, 0.24, 0.11, 0.32, -0.94, 1.18, -2.15, 0, -0.22, 0);
+    pushBox(bBrass,     0.04, 0.03, 0.04, -0.82, 1.17, -2.12, 0, -0.22, 0);
 
     // Commit merged static meshes for main carriage + rear deck
     const mainParts = [
@@ -429,6 +661,55 @@ export class CarriageInterior {
       fragmentShader: DUST_FRAG,
     });
     this.glassScene.add(new THREE.Points(dustGeo, this.dustMat));
+
+    // 11. Rear Observation Deck Sea Mist & Wake Spray (72 soft GPU particles = 1 Draw Call in main scene)
+    const sprayCount = 72;
+    const sprayPos = new Float32Array(sprayCount * 3);
+    const spraySeed = new Float32Array(sprayCount);
+    const spraySide = new Float32Array(sprayCount);
+    for (let i = 0; i < sprayCount; i++) {
+      sprayPos[i * 3 + 0] = 0;
+      sprayPos[i * 3 + 1] = 0.5;
+      sprayPos[i * 3 + 2] = 10.0;
+      spraySeed[i] = i / sprayCount + Math.random() * 0.05;
+      spraySide[i] = (i % 2 === 0) ? 1.0 : -1.0;
+    }
+    const sprayGeo = new THREE.BufferGeometry();
+    sprayGeo.setAttribute('position', new THREE.BufferAttribute(sprayPos, 3));
+    sprayGeo.setAttribute('aSeed', new THREE.BufferAttribute(spraySeed, 1));
+    sprayGeo.setAttribute('aSide', new THREE.BufferAttribute(spraySide, 1));
+    this.sprayMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeedNorm: { value: 1.0 },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio, 1.5) },
+        uSunColor: { value: new THREE.Color('#ffaa66') },
+        uSkyHorizonColor: { value: new THREE.Color('#e88a68') },
+        uNightMask: { value: 0.0 },
+      },
+      vertexShader: SPRAY_VERT,
+      fragmentShader: SPRAY_FRAG,
+    });
+    this.sprayPoints = new THREE.Points(sprayGeo, this.sprayMat);
+    this.sprayPoints.frustumCulled = false;
+    this.group.add(this.sprayPoints);
+
+    this.syncWallClockToRealTime();
+  }
+
+  syncWallClockToRealTime() {
+    const now = new Date();
+    const sec = now.getSeconds();
+    if (sec === this._lastClockSec) return;
+    this._lastClockSec = sec;
+    const mins = now.getMinutes() + sec / 60.0;
+    const hrs = (now.getHours() % 12) + mins / 60.0;
+    // Clock faces +Z (3 o'clock is +X -> clockwise rotation around +Z is negative)
+    this.carriageMinuteHand.rotation.z = -(mins / 60.0) * Math.PI * 2.0;
+    this.carriageHourHand.rotation.z = -(hrs / 12.0) * Math.PI * 2.0;
   }
 
   buildFrontCarriageAndLocomotive(mahogany, longMahogany, darkMahogany, velvet, agedBrass, darkIron, creamCeiling, lampBulbMat) {
@@ -441,14 +722,14 @@ export class CarriageInterior {
     const fCeiling = [];
     const fLamp = [];
 
-    // Front Passenger Carriage (z ∈ [-21.8, -7.8], center z = -14.8) — REAL Open Panoramic Windows & Full Interior
+    // Front Passenger Carriage (z ∈ [-21.8, -7.8], center z = -14.8) — Matching Vaulted Ceiling & Full Interior
     const fcZ = -14.8;
     pushBox(fDarkMahog, 2.85, 0.14, 14.0, 0, 0.55, fcZ);
-    pushBox(fCeiling,   2.90, 0.14, 14.0, 0, 3.08, fcZ);
+    pushGeo(fCeiling, createArchedVaultGeo(1.44, 0.27, 0.12, 14.0, 12), 0, 2.95, fcZ);
     pushBox(fIron,      2.76, 0.14, 14.0, 0, 0.42, fcZ);
 
     for (let z = fcZ - 6.0; z <= fcZ + 6.0; z += 2.4) {
-      pushBox(fMahog, 2.78, 0.09, 0.16, 0, 2.98, z);
+      pushGeo(fMahog, createArchedVaultGeo(1.36, 0.26, 0.075, 0.15, 10), 0, 2.915, z);
     }
 
     // Open sides with real pillars, sills, velvet benches, handrails & straps
@@ -470,39 +751,70 @@ export class CarriageInterior {
       }
 
       pushCyl(fBrass, 0.018, 0.018, 12.4, 8, side * 0.62, 2.74, fcZ, Math.PI / 2, 0, 0);
+      for (let z = fcZ - 6.0; z <= fcZ + 6.0; z += 4.0) {
+        pushCyl(fBrass, 0.012, 0.012, 0.42, 6, side * 0.62, 2.95, z);
+      }
       for (let z = fcZ - 4.8; z <= fcZ + 4.8; z += 1.6) {
         pushBox(fDarkMahog, 0.024, 0.28, 0.01, side * 0.62, 2.60, z);
         pushGeo(fBrass, new THREE.TorusGeometry(0.062, 0.010, 6, 12), side * 0.62, 2.40, z);
       }
     }
 
-    // Open Rear Archway of Front Carriage (z = -7.85) so main car looks straight down the corridor
+    // Open Rear Archway of Front Carriage (z = -7.85) + Vault Lunette
     pushBox(fDarkMahog, 0.92, 2.46, 0.16, -0.99, 1.85, -7.85);
     pushBox(fDarkMahog, 0.92, 2.46, 0.16,  0.99, 1.85, -7.85);
     pushBox(fDarkMahog, 1.06, 0.42, 0.16,  0.00, 2.87, -7.85);
-    // Front Cab Partition of Front Carriage (z = -21.75) with warm cab door window
+    pushGeo(fDarkMahog, createArchLunetteGeo(1.42, 0.28, 0.16, 10), 0.00, 2.95, -7.85);
+    // Front Cab Partition of Front Carriage (z = -21.75) + Vault Lunette
     pushBox(fDarkMahog, 0.92, 2.46, 0.16, -0.99, 1.85, -21.75);
     pushBox(fDarkMahog, 0.92, 2.46, 0.16,  0.99, 1.85, -21.75);
     pushBox(fDarkMahog, 1.06, 0.42, 0.16,  0.00, 2.87, -21.75);
+    pushGeo(fDarkMahog, createArchLunetteGeo(1.42, 0.28, 0.16, 10), 0.00, 2.95, -21.75);
     pushBox(fMahog,     0.98, 0.85, 0.12,  0.00, 1.05, -21.75);
 
-    // Warm glowing ceiling pendant globes in front carriage
+    // Warm glowing ceiling pendant globes in front carriage (attached to vaulted apex y=3.20)
     for (let z = fcZ - 4.2; z <= fcZ + 4.2; z += 4.2) {
-      pushCyl(fBrass, 0.016, 0.016, 0.22, 8, 0, 2.92, z);
-      pushGeo(fBrass, new THREE.ConeGeometry(0.16, 0.10, 12, 1, true), 0, 2.81, z);
+      pushCyl(fBrass, 0.015, 0.015, 0.34, 8, 0, 3.01, z);
+      pushGeo(fBrass, new THREE.ConeGeometry(0.16, 0.10, 14, 1, true), 0, 2.81, z);
       pushGeo(fLamp, new THREE.SphereGeometry(0.072, 10, 8), 0, 2.74, z);
     }
 
-    // Streamlined Vintage Locomotive Nose (z ∈ [-29.2, -21.9])
-    pushBox(fDarkMahog, 2.84, 2.38, 4.6, 0, 1.76, -24.2);
-    pushBox(fIron,      2.92, 0.22, 6.8, 0, 0.56, -25.4);
-    pushCyl(fDarkMahog, 1.05, 1.42, 2.8, 12, 0, 1.48, -27.8, Math.PI / 2, 0, 0);
-    pushCyl(fBrass,     1.44, 1.44, 0.08, 16, 0, 1.48, -26.5, Math.PI / 2, 0, 0);
-    // Twin warm locomotive headlamps
-    for (const sx of [-0.68, 0.68]) {
-      pushCyl(fBrass, 0.16, 0.18, 0.24, 12, sx, 1.42, -29.1, Math.PI / 2, 0, 0);
-      pushGeo(fLamp, new THREE.SphereGeometry(0.13, 10, 8), sx, 1.42, -29.22);
+    // Detailed Vintage Coastal Steam/Electric Locomotive (z ∈ [-29.6, -21.9], rich reflection silhouette)
+    // Heavy iron chassis frame, buffer beam & side running boards
+    pushBox(fIron, 2.92, 0.26, 7.6, 0, 0.56, -25.6);
+    pushBox(fIron, 2.96, 0.30, 0.28, 0, 0.62, -29.35);
+    // Forward-sloped cowcatcher / pilot skirt at nose (high at buffer beam, low toward front rails)
+    pushBox(fIron, 2.52, 0.12, 0.85, 0, 0.34, -29.65, -0.42, 0, 0);
+    for (let cx = -1.05; cx <= 1.06; cx += 0.35) {
+      pushBox(fIron, 0.06, 0.48, 0.06, cx, 0.36, -29.62,  0.45, 0, 0);
     }
+    // Arched-roof engineer's cab with warm side windows
+    pushBox(fDarkMahog, 2.84, 2.30, 2.8, 0, 1.80, -23.3);
+    pushGeo(fDarkMahog, createArchedVaultGeo(1.46, 0.29, 0.12, 3.1, 12), 0, 2.95, -23.3);
+    pushBox(fLamp, 2.88, 0.68, 1.15, 0, 2.25, -23.2);
+    // Cylindrical locomotive boiler wrapped in triple brass bands + rounded nose cap
+    pushCyl(fIron, 1.08, 1.12, 4.4, 16, 0, 1.72, -26.85, Math.PI / 2, 0, 0);
+    pushGeo(fIron, new THREE.SphereGeometry(1.08, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), 0, 1.72, -29.02, -Math.PI / 2, 0, 0);
+    for (const bz of [-25.3, -26.8, -28.3]) {
+      pushCyl(fBrass, 1.13, 1.13, 0.08, 18, 0, 1.72, bz, Math.PI / 2, 0, 0);
+    }
+    // Rounded steam dome + tall flared smokestack with brass crown ring
+    pushGeo(fBrass, new THREE.SphereGeometry(0.42, 12, 10), 0, 2.74, -26.35);
+    pushCyl(fIron, 0.36, 0.44, 0.46, 12, 0, 2.66, -26.35);
+    pushCyl(fIron, 0.28, 0.20, 0.92, 12, 0, 3.06, -28.15);
+    pushCyl(fBrass, 0.31, 0.29, 0.10, 14, 0, 3.52, -28.15);
+    // Twin outboard hooded locomotive headlamps (clear of boiler dome) + upper center lamp + brass buffers
+    for (const sx of [-1, 1]) {
+      const hx = sx * 0.88;
+      pushBox(fIron, 0.32, 0.06, 0.16, sx * 0.78, 1.02, -29.26);
+      pushCyl(fIron, 0.17, 0.19, 0.32, 12, hx, 1.18, -29.26, Math.PI / 2, 0, 0);
+      pushCyl(fBrass, 0.18, 0.18, 0.06, 14, hx, 1.18, -29.42, Math.PI / 2, 0, 0);
+      pushGeo(fLamp, new THREE.SphereGeometry(0.135, 12, 10), hx, 1.18, -29.44);
+      pushCyl(fBrass, 0.13, 0.10, 0.28, 10, sx * 0.94, 0.66, -29.52, Math.PI / 2, 0, 0);
+    }
+    pushCyl(fIron, 0.15, 0.17, 0.28, 12, 0, 2.74, -29.24, Math.PI / 2, 0, 0);
+    pushCyl(fBrass, 0.16, 0.16, 0.05, 12, 0, 2.74, -29.38, Math.PI / 2, 0, 0);
+    pushGeo(fLamp, new THREE.SphereGeometry(0.12, 10, 8), 0, 2.74, -29.40);
 
     const frontParts = [
       [fMahog, mahogany],
@@ -548,13 +860,13 @@ export class CarriageInterior {
       fragmentShader: LIGHTHOUSE_BEAM_FRAG,
     });
 
-    for (const sx of [-0.68, 0.68]) {
+    for (const sx of [-0.88, 0.88]) {
       // radiusBottom=0.14 (uv.y=0 at headlamp) -> radiusTop=2.2 (uv.y=1 forward at -Z)
       const coneGeo = new THREE.CylinderGeometry(2.2, 0.14, 24.0, 20, 1, true);
       coneGeo.translate(0, 12.0, 0);
       coneGeo.rotateX(-Math.PI / 2);
       const cone = new THREE.Mesh(coneGeo, this.headlightBeamMat);
-      cone.position.set(sx, 1.42, -29.25);
+      cone.position.set(sx, 1.18, -29.46);
       this.frontCarGroup.add(cone);
     }
 
@@ -564,11 +876,30 @@ export class CarriageInterior {
     this.frontCarGroup.add(this.frontCarGlow);
   }
 
-  update(elapsed, dt, distance, speedNorm, sunColor, sunElevation, railClackImpulse, timeOfDay, reducedMotion, cabinDim = 0.0) {
+  update(
+    elapsed, dt, distance, speedNorm, sunColor, sunElevation,
+    railClackImpulse, timeOfDay, reducedMotion, cabinDim = 0.0,
+    horizonColor = null, nightMask = 0.0, longitudinalAccel = 0.0
+  ) {
     this.windowGlassMat.uniforms.uTime.value = elapsed;
     this.windowGlassMat.uniforms.uDistance.value = distance;
     this.windowGlassMat.uniforms.uSpeedNorm.value = speedNorm;
     this.windowGlassMat.uniforms.uSunColor.value.copy(sunColor);
+
+    // Sync real-time brass carriage clock & sea-breeze curtain ripple
+    this.syncWallClockToRealTime();
+    this.curtainUniforms.uTime.value = elapsed;
+    this.curtainUniforms.uBreeze.value = reducedMotion ? 0.12 : (0.38 + 0.72 * speedNorm);
+
+    // Rear deck sea mist & wake spray
+    this.sprayPoints.visible = speedNorm > 0.04;
+    if (this.sprayPoints.visible) {
+      this.sprayMat.uniforms.uTime.value = elapsed;
+      this.sprayMat.uniforms.uSpeedNorm.value = speedNorm;
+      this.sprayMat.uniforms.uSunColor.value.copy(sunColor);
+      if (horizonColor) this.sprayMat.uniforms.uSkyHorizonColor.value.copy(horizonColor);
+      this.sprayMat.uniforms.uNightMask.value = nightMask;
+    }
 
     // Smooth stargazing dimmer for interior lamps, doorway spill, front carriage glow & glass lamp reflections
     const lampScale = THREE.MathUtils.lerp(1.0, 0.18, cabinDim);
@@ -601,8 +932,10 @@ export class CarriageInterior {
     this.frontCarGroup.rotation.z = Math.sin(elapsed * 1.35 + 1.15) * 0.0075 * swayAmp;
     this.frontCarGroup.position.y = Math.sin(elapsed * 2.4 + 0.9) * 0.008 * swayAmp;
 
-    // Spring-damped leather strap physics scaled by train speed
-    const swayForce = (Math.sin(elapsed * 1.35) * 0.85 * speedNorm + railClackImpulse * 2.1) * (reducedMotion ? 0.15 : 1.0);
+    // Spring-damped leather strap & ceiling pendant lamp physics (lateral sway + rail clack + braking/accel inertia)
+    const motionMul = reducedMotion ? 0.15 : 1.0;
+    const swayForce = (Math.sin(elapsed * 1.35) * 0.85 * speedNorm + railClackImpulse * 2.1) * motionMul;
+    const inertiaX = -longitudinalAccel * 2.6 * motionMul;
     const k = 16.0;
     const damping = 2.8;
 
@@ -612,7 +945,7 @@ export class CarriageInterior {
       s.velZ += accZ * dt;
       s.angleZ += s.velZ * dt;
 
-      const accX = -k * s.angleX - damping * s.velX + railClackImpulse * 1.35 * Math.sin(s.phase);
+      const accX = -k * s.angleX - damping * s.velX + railClackImpulse * 1.35 * Math.sin(s.phase) + inertiaX;
       s.velX += accX * dt;
       s.angleX += s.velX * dt;
 
@@ -624,6 +957,30 @@ export class CarriageInterior {
     }
     this.strapInstanced.instanceMatrix.needsUpdate = true;
     this.ringInstanced.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < this._pendants.length; i++) {
+      const p = this._pendants[i];
+      const accZ = -12.0 * p.angleZ - 2.4 * p.velZ + swayForce * 0.52 * Math.cos(p.phase);
+      p.velZ += accZ * dt;
+      p.angleZ += p.velZ * dt;
+
+      const accX = -12.0 * p.angleX - 2.4 * p.velX + railClackImpulse * 0.55 * motionMul + inertiaX * 0.65;
+      p.velX += accX * dt;
+      p.angleX += p.velX * dt;
+
+      this._strapDummy.position.set(0, 3.20, p.z);
+      this._strapDummy.rotation.set(p.angleX, 0, p.angleZ);
+      this._strapDummy.updateMatrix();
+      this.pendantBrassInstanced.setMatrixAt(i, this._strapDummy.matrix);
+      this.pendantBulbInstanced.setMatrixAt(i, this._strapDummy.matrix);
+    }
+    this.pendantBrassInstanced.instanceMatrix.needsUpdate = true;
+    this.pendantBulbInstanced.instanceMatrix.needsUpdate = true;
+
+    // Gentle slosh shimmer on the teacup liquid surface
+    const teaTiltZ = (Math.sin(elapsed * 2.2) * 0.045 * speedNorm + railClackImpulse * 0.08) * motionMul;
+    const teaTiltX = (Math.cos(elapsed * 1.9) * 0.035 * speedNorm - longitudinalAccel * 0.07) * motionMul;
+    this.teaSurfaceMesh.rotation.set(-Math.PI / 2 + teaTiltX, 0, teaTiltZ);
   }
 
   updateGodRayTransforms(rayAngle) {

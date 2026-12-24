@@ -30,6 +30,7 @@ export class SpatialAudioEngine {
     this.nextFoghornTime = 0;
     this.nextChimeTime = 0;
     this.nextGullTime = 0;
+    this.nextPilingLapTime = 0;
     this.nextCreakTime = 0;
 
     this.tmpForward = new THREE.Vector3();
@@ -63,6 +64,7 @@ export class SpatialAudioEngine {
     this.nextFoghornTime = t0 + 3.0;
     this.nextChimeTime = t0 + 1.5;
     this.nextGullTime = t0 + 4.5;
+    this.nextPilingLapTime = t0 + 2.0;
     this.nextCreakTime = t0 + 5.5;
   }
 
@@ -186,6 +188,12 @@ export class SpatialAudioEngine {
           this.nextChimeTime = landmarkPos.atStation
             ? (now + 1.9 + Math.random() * 1.9)
             : (now + 3.2 + Math.random() * 2.8);
+        }
+
+        // Gentle resonant sea water lapping against wooden station pilings while docked
+        if (landmarkPos.atStation && now >= this.nextPilingLapTime) {
+          this.triggerPilingLap(now);
+          this.nextPilingLapTime = now + 2.4 + Math.random() * 2.6;
         }
 
         // Distant coastal seagull cries during sunset & twilight (silent at night)
@@ -627,6 +635,65 @@ export class SpatialAudioEngine {
       this.triggerStationWindChimes(now + 0.55, true);
       this.nextChimeTime = now + 2.8;
     }
+  }
+
+  // Gentle hollow wooden piling water lap when stopped beside the floating sea station
+  triggerPilingLap(startTime) {
+    const ctx = this.ctx;
+    if (!this.stationPanner || !this.noiseBuffer) return;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    const f0 = 135 + Math.random() * 55;
+    bp.frequency.setValueAtTime(f0 * 1.35, startTime);
+    bp.frequency.exponentialRampToValueAtTime(f0 * 0.78, startTime + 0.58);
+    bp.Q.value = 3.2;
+
+    const env = ctx.createGain();
+    const amp = 0.14 + Math.random() * 0.07;
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(amp, startTime + 0.11);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.65);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(this.stationPanner);
+    src.start(startTime, Math.random() * 3.5, 0.72);
+  }
+
+  // Warm vintage low-end wheel-rail & electric-traction startup roll when pulling away from a halt
+  playDepartureRoll() {
+    if (!this.isStarted || !this.ctx || this.isMuted || !this.railPanner || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const motor = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    motor.type = 'triangle';
+    motor.frequency.setValueAtTime(46, now);
+    motor.frequency.exponentialRampToValueAtTime(98, now + 2.4);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(140, now);
+    lp.frequency.linearRampToValueAtTime(240, now + 2.4);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.55);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.65);
+
+    motor.connect(lp);
+    lp.connect(gain);
+    gain.connect(this.railPanner);
+    motor.start(now);
+    motor.stop(now + 2.75);
+
+    // First slow iron coupler & wheel-rail settle
+    this.playSingleRailImpact(now + 0.35, 0.22, 0.76);
+    this.playSingleRailImpact(now + 1.15, 0.26, 0.84);
   }
 
   // Soft nostalgic distant brass departure bell from the floating sea station

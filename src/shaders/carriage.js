@@ -291,3 +291,101 @@ export const GULL_FRAG = /* glsl */ `
     gl_FragColor = vec4(clamp(finalCol, vec3(0.0), vec3(12.0)), clamp(uOpacity, 0.0, 1.0));
   }
 `;
+
+// --- 1.6c Rear Observation Deck Sea Mist & Wake Spray (GPU Soft Particles) ---
+export const SPRAY_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uSpeedNorm;
+  uniform float uPixelRatio;
+
+  attribute float aSeed;
+  attribute float aSide;
+
+  varying float vAlpha;
+
+  void main() {
+    // Each spray wisp recycles smoothly behind the rear wheels (+Z) scaled by train speed
+    float cycleSpeed = 0.22 + 0.58 * uSpeedNorm;
+    float life = fract(aSeed + uTime * cycleSpeed);
+
+    // Originate tightly around left/right rail wheels (x ≈ ±1.05m, z ≈ 8.0m) and billow outward & upward
+    float x = aSide * (0.82 + 0.45 * fract(aSeed * 17.3) + life * (1.25 + 0.65 * fract(aSeed * 31.7)));
+    float z = 7.8 + life * (11.5 + 7.5 * uSpeedNorm) + fract(aSeed * 11.1) * 1.4;
+    float y = 0.14 + pow(max(life, 1e-4), 0.72) * (0.95 + 0.85 * fract(aSeed * 23.9))
+            + sin(uTime * 1.9 + aSeed * 19.0) * 0.10 * life;
+
+    vec4 worldPos = modelMatrix * vec4(x, y, z, 1.0);
+    vec4 mvPos = viewMatrix * worldPos;
+
+    float env = smoothstep(0.0, 0.16, life) * (1.0 - smoothstep(0.42, 1.0, life));
+    vAlpha = env * smoothstep(0.05, 0.35, uSpeedNorm);
+
+    float sizeScale = mix(0.65, 1.85, life) * (0.8 + 0.5 * fract(aSeed * 43.1));
+    gl_PointSize = clamp(sizeScale * uPixelRatio * (180.0 / max(-mvPos.z, 1.0)), 6.0, 78.0);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+export const SPRAY_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyHorizonColor;
+  uniform float uNightMask;
+
+  varying float vAlpha;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    float puff = safePow(1.0 - d * 2.0, 2.1);
+
+    vec3 dayMist = mix(uSkyHorizonColor * 0.92, uSunColor * 1.15, 0.38);
+    vec3 nightMist = vec3(0.20, 0.36, 0.54);
+    vec3 col = mix(dayMist, nightMist, uNightMask);
+
+    float alpha = clamp(puff * vAlpha * mix(0.24, 0.15, uNightMask), 0.0, 0.32);
+    gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(12.0)), alpha);
+  }
+`;
+
+// --- 1.6d Occasional Night Sky Shooting Star Streak ---
+export const METEOR_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const METEOR_FRAG = /* glsl */ `
+  precision highp float;
+
+  uniform float uProgress;
+  uniform float uNightMask;
+
+  varying vec2 vUv;
+
+  float safePow(float x, float y) {
+    return pow(max(x, 1e-5), y);
+  }
+
+  void main() {
+    // vUv.x = 0 (tail) -> 1 (bright leading head); vUv.y = 0..1 across thin streak width
+    float across = abs(vUv.y - 0.5) * 2.0;
+    float core = exp(-across * across * 9.5);
+    float tail = safePow(clamp(vUv.x, 0.0, 1.0), 2.6) * smoothstep(1.0, 0.92, vUv.x);
+    float head = exp(-safePow(1.0 - vUv.x, 2.0) * 140.0) * exp(-across * across * 4.5);
+
+    float lifeEnv = smoothstep(0.0, 0.14, uProgress) * (1.0 - smoothstep(0.62, 1.0, uProgress));
+    float intensity = (tail * core * 1.35 + head * 2.8) * lifeEnv * uNightMask;
+    if (intensity < 0.004) discard;
+
+    vec3 col = mix(vec3(0.62, 0.80, 1.0), vec3(1.0, 0.98, 0.92), clamp(vUv.x * 1.15, 0.0, 1.0));
+    gl_FragColor = vec4(clamp(col * (1.8 + head * 2.5), vec3(0.0), vec3(16.0)), clamp(intensity, 0.0, 1.0));
+  }
+`;

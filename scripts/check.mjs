@@ -63,6 +63,7 @@ for (const name of fs.readdirSync(shaderDir)) {
 const appText = fs.readFileSync(path.join(srcDir, 'app', 'OceanTrainApp.js'), 'utf8');
 const pipeText = fs.readFileSync(path.join(srcDir, 'render', 'CinematicPipeline.js'), 'utf8');
 const landText = fs.readFileSync(path.join(srcDir, 'scene', 'SeaLandmarks.js'), 'utf8');
+const carText = fs.readFileSync(path.join(srcDir, 'scene', 'CarriageInterior.js'), 'utf8');
 const oceanText = fs.readFileSync(path.join(shaderDir, 'ocean.js'), 'utf8');
 const skyText = fs.readFileSync(path.join(shaderDir, 'sky.js'), 'utf8');
 const postText = fs.readFileSync(path.join(shaderDir, 'post.js'), 'utf8');
@@ -105,6 +106,16 @@ const gullGlsl =
   carriageShText.match(/export const GULL_VERT = \/\* glsl \*\/ `([\s\S]*?)`;/)[1] +
   carriageShText.match(/export const GULL_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
 assertSameSet(extractUniforms(gullGlsl), extractJsUniforms(landText, 'gullMat', 'THREE\\.ShaderMaterial'), 'gullMat');
+
+const sprayGlsl =
+  carriageShText.match(/export const SPRAY_VERT = \/\* glsl \*\/ `([\s\S]*?)`;/)[1] +
+  carriageShText.match(/export const SPRAY_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
+assertSameSet(extractUniforms(sprayGlsl), extractJsUniforms(carText, 'sprayMat', 'THREE\\.ShaderMaterial'), 'sprayMat');
+
+const meteorGlsl =
+  carriageShText.match(/export const METEOR_VERT = \/\* glsl \*\/ `([\s\S]*?)`;/)[1] +
+  carriageShText.match(/export const METEOR_FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/)[1];
+assertSameSet(extractUniforms(meteorGlsl), extractJsUniforms(landText, 'meteorMat', 'THREE\\.ShaderMaterial'), 'meteorMat');
 
 // 5. DOM ID parity & WCAG viewport zoom check against index.html
 const htmlText = fs.readFileSync(path.join(root, 'index.html'), 'utf8');

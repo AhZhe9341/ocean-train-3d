@@ -66,5 +66,11 @@ export const CONFIG = {
     stationX: -14.0,
     stationSpan: 640.0,
     stationMinZ: -320.0,
+    buoyX: 28.0,
+    buoySpan: 520.0,
+    buoyMinZ: -260.0,
+    boatX: 56.0,
+    boatSpan: 930.0,
+    boatMinZ: -465.0,
   },
 };

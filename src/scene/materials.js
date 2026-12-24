@@ -227,6 +227,290 @@ export function createRoundedCushionGeo(w, h, len, r = 0.055) {
   return geo;
 }
 
+// Smooth barrel-vaulted carriage ceiling shell or curved arch rib (extruded along Z, centered at Z=0)
+export function createArchedVaultGeo(halfW, archH, thick, length, segs = 12) {
+  const shape = new THREE.Shape();
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const x = -halfW + t * halfW * 2;
+    const y = Math.cos((t - 0.5) * Math.PI) * archH;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  for (let i = segs; i >= 0; i--) {
+    const t = i / segs;
+    const x = -halfW + t * halfW * 2;
+    const y = Math.cos((t - 0.5) * Math.PI) * archH + thick;
+    shape.lineTo(x, y);
+  }
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: length, bevelEnabled: false });
+  geo.translate(0, 0, -length * 0.5);
+  return geo;
+}
+
+// Curved transom lunette filling the gap between a flat bulkhead top and vaulted ceiling arch
+export function createArchLunetteGeo(halfW, archH, depth, segs = 12) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfW, 0);
+  shape.lineTo(halfW, 0);
+  for (let i = segs; i >= 0; i--) {
+    const t = i / segs;
+    const x = -halfW + t * halfW * 2;
+    const y = Math.cos((t - 0.5) * Math.PI) * archH;
+    shape.lineTo(x, y);
+  }
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geo.translate(0, 0, -depth * 0.5);
+  return geo;
+}
+
+// Procedural woven burgundy linen curtain PBR material with antique-gold embroidered edge trim
+export function createLinenCurtainPBR() {
+  const size = 256;
+  const aCanvas = document.createElement('canvas');
+  const bCanvas = document.createElement('canvas');
+  aCanvas.width = bCanvas.width = size;
+  aCanvas.height = bCanvas.height = size;
+  const aCtx = aCanvas.getContext('2d');
+  const bCtx = bCanvas.getContext('2d');
+  const aImg = aCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    // Canvas y=0 is top (UV v=1), y=size-1 is bottom hem (UV v=0)
+    const v = 1.0 - y / (size - 1);
+    for (let x = 0; x < size; x++) {
+      // u=0 is pillar-side edge, u=1 is inner window-facing edge
+      const u = x / (size - 1);
+
+      // Tactile linen warp & weft weave pattern
+      const warp = Math.sin(x * 1.65) * 0.5 + 0.5;
+      const weft = Math.sin(y * 1.95) * 0.5 + 0.5;
+      const weave = 0.88 + 0.12 * (warp * 0.55 + weft * 0.45);
+      // Soft vertical fold shading aligned with the 5 geometric pleats
+      const foldAO = 0.84 + 0.16 * (0.5 + 0.5 * Math.sin(u * 5.0 * Math.PI * 2.0));
+
+      // Warm deep crimson-terracotta vintage railway cloth
+      let r = 148 * weave * foldAO;
+      let g = 46 * weave * foldAO;
+      let b = 38 * weave * foldAO;
+
+      // Subtle vertical jacquard stripe
+      const stripe = Math.pow(Math.max(Math.sin(u * 20.0 * Math.PI), 0.0), 6.0) * 0.08;
+      r += stripe * 36;
+      g += stripe * 14;
+      b += stripe * 10;
+
+      // Antique-gold woven border trim along inner swept edge (u in [0.89, 0.96]) and bottom hem (v in [0.025, 0.075])
+      const innerTrim = (u > 0.895 && u < 0.955) ? 1.0 : 0.0;
+      const innerPiping = (u > 0.870 && u < 0.882) ? 0.65 : 0.0;
+      const hemTrim = (v > 0.028 && v < 0.068) ? 1.0 : 0.0;
+      const trim = Math.max(innerTrim, Math.max(innerPiping, hemTrim));
+      if (trim > 0.0) {
+        const trimWeave = 0.86 + 0.14 * ((x + y) % 2);
+        const tr = 204 * trimWeave * foldAO;
+        const tg = 162 * trimWeave * foldAO;
+        const tb = 88 * trimWeave * foldAO;
+        r = r * (1.0 - trim) + tr * trim;
+        g = g * (1.0 - trim) + tg * trim;
+        b = b * (1.0 - trim) + tb * trim;
+      }
+
+      const idx = (y * size + x) * 4;
+      aImg.data[idx + 0] = Math.min(255, Math.max(0, r));
+      aImg.data[idx + 1] = Math.min(255, Math.max(0, g));
+      aImg.data[idx + 2] = Math.min(255, Math.max(0, b));
+      aImg.data[idx + 3] = 255;
+
+      const bump = Math.floor((warp * 0.5 + weft * 0.5) * 180 + trim * 55);
+      bImg.data[idx] = bImg.data[idx + 1] = bImg.data[idx + 2] = Math.min(255, bump);
+      bImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(aCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+
+  return new THREE.MeshPhysicalMaterial({
+    map,
+    bumpMap,
+    bumpScale: 0.006,
+    roughness: 0.88,
+    metalness: 0.0,
+    sheen: 0.85,
+    sheenRoughness: 0.45,
+    sheenColor: new THREE.Color('#e09878'),
+    side: THREE.DoubleSide,
+  });
+}
+
+// Swept-back pleated cloth curtain panel (thin wavy drapery sheet, NOT a rigid tube!)
+// Origin (0,0,0) is at the pillar-side outer edge & vertical center; extends along zDir (+1 or -1) into the window.
+export function createSweptCurtainGeo(sideSign, zDir, topW = 0.46, waistW = 0.13, bottomW = 0.22, height = 1.25, segsU = 22, segsV = 14) {
+  const vTie = 0.36; // Waist tieback at 36% up from bottom hem (y ≈ 2.03m)
+  const cols = segsU + 1;
+  const rows = segsV + 1;
+  const positions = new Float32Array(cols * rows * 3);
+  const uvs = new Float32Array(cols * rows * 2);
+  const indices = [];
+
+  for (let iv = 0; iv <= segsV; iv++) {
+    const v = iv / segsV; // 0 = bottom hem, 1 = top brass rings
+    let width;
+    if (v >= vTie) {
+      const s = (v - vTie) / (1.0 - vTie);
+      // Graceful sweeping concave swag from wide top header down to tight tieback
+      width = THREE.MathUtils.lerp(waistW, topW, Math.pow(s, 1.45));
+    } else {
+      const s = (vTie - v) / vTie;
+      const smoothS = s * s * (3.0 - 2.0 * s);
+      width = THREE.MathUtils.lerp(waistW, bottomW, smoothS * 0.85 + 0.15 * s);
+    }
+
+    const waistEnv = Math.exp(-Math.pow((v - vTie) / 0.18, 2.0));
+    const pleatAmp = THREE.MathUtils.lerp(0.030, 0.024, v) * (1.0 - 0.42 * waistEnv);
+    const bulgeInward = (0.022 * waistEnv + 0.012 * (1.0 - v));
+
+    for (let iu = 0; iu <= segsU; iu++) {
+      const u = iu / segsU; // 0 = outer edge at pillar, 1 = inner swept window edge
+      const idx = iv * cols + iu;
+
+      // 5 deep organic vertical drapery folds
+      const fold = Math.sin(u * 5.0 * Math.PI * 2.0);
+      const secondary = Math.cos(u * 2.5 * Math.PI * 2.0 + v * 2.2) * 0.18;
+      // Soft inward gather arch across cloth width + folds kept safely inside window glass
+      const x = -sideSign * (bulgeInward * Math.sin(u * Math.PI) + (fold + secondary) * pleatAmp);
+      // Subtle downward gravity droop near bottom inner hem & top swag
+      const droop = -0.022 * Math.sin(u * Math.PI) * (1.0 - v) * (1.0 - waistEnv);
+      const y = (v - 0.5) * height + droop;
+      const z = zDir * (u * width);
+
+      positions[idx * 3 + 0] = x;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = z;
+      uvs[idx * 2 + 0] = u;
+      uvs[idx * 2 + 1] = v;
+    }
+  }
+
+  for (let iv = 0; iv < segsV; iv++) {
+    for (let iu = 0; iu < segsU; iu++) {
+      const a = iv * cols + iu;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Sculpted curved-scroll wooden bench armrest (X = length into cabin, Y = height, Z = thickness)
+export function createArmrestGeo(lengthX, heightY, thickZ, sideSign = 1) {
+  const hw = lengthX * 0.5;
+  const hh = heightY * 0.5;
+  const shape = new THREE.Shape();
+  // Wall side is at +hw * sideSign, aisle scroll side is at -hw * sideSign
+  const wallX = sideSign * hw;
+  const aisleX = -sideSign * hw;
+  const midX = -sideSign * hw * 0.35;
+  shape.moveTo(wallX, -hh);
+  shape.lineTo(aisleX + sideSign * 0.06, -hh);
+  shape.quadraticCurveTo(aisleX, -hh, aisleX, -hh + 0.05);
+  shape.lineTo(aisleX, hh - 0.06);
+  shape.quadraticCurveTo(aisleX, hh + 0.02, midX, hh);
+  shape.lineTo(wallX, hh - 0.015);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickZ,
+    bevelEnabled: true,
+    bevelThickness: 0.010,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  geo.translate(0, 0, -thickZ * 0.5);
+  return geo;
+}
+
+// Organic faceted coastal basalt reef mound with deterministic angular crag displacement
+export function createCraggyRockGeo(radiusTop, radiusBottom, height, radialSegs = 12, heightSegs = 4, seed = 1.0) {
+  const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegs, heightSegs);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    const hNorm = (y + height * 0.5) / height;
+    const ang = Math.atan2(z, x);
+
+    const ridge = Math.sin(ang * 3.0 + seed * 4.1) * 0.14
+                + Math.cos(ang * 5.0 - seed * 2.7 + hNorm * 2.2) * 0.09
+                + Math.sin(ang * 7.0 + hNorm * 4.5 + seed) * 0.05;
+    const scale = 1.0 + ridge * (0.45 + 0.55 * (1.0 - hNorm * 0.4));
+    const yCrag = hNorm > 0.15
+      ? (Math.sin(ang * 3.0 + seed * 1.9) * 0.18 + Math.cos(ang * 5.0 - seed * 3.3) * 0.11) * height * 0.35 * (r / Math.max(radiusBottom, 0.5))
+      : 0.0;
+    pos.setXYZ(i, x * scale, y + yCrag, z * scale);
+  }
+  const faceted = geo.toNonIndexed();
+  geo.dispose();
+  faceted.computeVertexNormals();
+  return faceted;
+}
+
+// Curved-bow wooden coastal fishing boat hull (bow along -Z, stern along +Z, keel below y=0)
+export function createBoatHullGeo(length = 8.6, beam = 2.6, depth = 1.15) {
+  const hb = beam * 0.5;
+  const shape = new THREE.Shape();
+  // Plan view in XY (mapped to XZ after rotateX(-PI/2)): y = +5.2 (bow -> -Z), y = -3.4 (stern -> +Z)
+  const bow = length * 0.60;
+  const stern = -length * 0.40;
+  shape.moveTo(0, bow);
+  shape.bezierCurveTo(hb * 0.62, bow * 0.68, hb * 1.05, bow * 0.18, hb, -length * 0.06);
+  shape.quadraticCurveTo(hb * 0.96, stern * 0.72, hb * 0.74, stern);
+  shape.lineTo(-hb * 0.74, stern);
+  shape.quadraticCurveTo(-hb * 0.96, stern * 0.72, -hb, -length * 0.06);
+  shape.bezierCurveTo(-hb * 1.05, bow * 0.18, -hb * 0.62, bow * 0.68, 0, bow);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: false,
+    curveSegments: 10,
+  });
+  geo.rotateX(-Math.PI / 2);
+
+  // Sculpt realistic V-hull taper toward keel + gentle upward sheer curve toward bow
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i); // 0 = keel bottom, depth = top deck/gunwale
+    const z = pos.getZ(i); // -bow .. +stern
+    const hNorm = THREE.MathUtils.clamp(y / depth, 0, 1);
+    const keelTaper = THREE.MathUtils.lerp(0.64, 1.06, hNorm);
+    const bowFactor = THREE.MathUtils.smoothstep(-z, -length * 0.15, bow);
+    const sheerLift = bowFactor * bowFactor * 0.46 * hNorm + (1.0 - bowFactor) * 0.06 * hNorm;
+    pos.setXYZ(i, x * keelTaper, y - depth * 0.42 + sheerLift, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 const MATERIAL_TEX_KEYS = ['map', 'roughnessMap', 'bumpMap', 'normalMap', 'emissiveMap', 'aoMap', 'alphaMap'];
 
 export function disposeObject3D(root) {

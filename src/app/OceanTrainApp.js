@@ -66,6 +66,7 @@ export class OceanTrainApp {
     this.currentSpeed = CONFIG.speeds[0].mps;
     this.targetSpeed = CONFIG.speeds[0].mps;
     this.distance = 0.0;
+    this._longitudinalAccel = 0.0;
     this._wasMoving = true;
     this._dockedAtStation = false;
 
@@ -380,8 +381,9 @@ export class OceanTrainApp {
     const prevTarget = this.targetSpeed;
     this.speedIndex = (this.speedIndex + step + CONFIG.speeds.length) % CONFIG.speeds.length;
     this.targetSpeed = CONFIG.speeds[this.speedIndex].mps;
-    if (prevTarget === 0 && this.targetSpeed > 0 && this._dockedAtStation) {
-      this.audioEngine.playStationDepartureBell();
+    if (prevTarget === 0 && this.targetSpeed > 0) {
+      if (this._dockedAtStation) this.audioEngine.playStationDepartureBell();
+      this.audioEngine.playDepartureRoll();
     }
     this.syncHUD();
   }
@@ -391,7 +393,9 @@ export class OceanTrainApp {
     this.quality = CONFIG.qualityPresets[this.qualityIndex];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.dprCap));
     this.skyMat.uniforms.uCloudSteps.value = this.quality.cloudSteps;
-    this.carriage.dustMat.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
+    const pr = this.renderer.getPixelRatio();
+    this.carriage.dustMat.uniforms.uPixelRatio.value = pr;
+    this.carriage.sprayMat.uniforms.uPixelRatio.value = pr;
 
     if (this.quality.waterSegments !== this._waterSegments) {
       this._waterSegments = this.quality.waterSegments;
@@ -566,6 +570,7 @@ export class OceanTrainApp {
     this.planarRefLabel = `${rw}×${rh}`;
     this.hud.setPlanarRefLabel(this.planarRefLabel);
     this.carriage.dustMat.uniforms.uPixelRatio.value = pr;
+    this.carriage.sprayMat.uniforms.uPixelRatio.value = pr;
     this.pipeline.applyQuality(q, w, h);
   }
 
@@ -629,8 +634,11 @@ export class OceanTrainApp {
       }
     }
 
+    const prevSpeed = this.currentSpeed;
     this.currentSpeed = THREE.MathUtils.lerp(this.currentSpeed, this.targetSpeed, 1.0 - Math.exp(-dt * 1.8));
     if (Math.abs(this.currentSpeed - this.targetSpeed) < 0.02) this.currentSpeed = this.targetSpeed;
+    const rawAccel = dt > 1e-4 ? THREE.MathUtils.clamp((this.currentSpeed - prevSpeed) / (dt * 12.0), -1.0, 1.0) : 0.0;
+    this._longitudinalAccel = THREE.MathUtils.lerp(this._longitudinalAccel, rawAccel, 1.0 - Math.exp(-dt * 7.0));
     const speedNorm = THREE.MathUtils.clamp(this.currentSpeed / CONFIG.speeds[0].mps, 0, 1);
     this.distance += this.currentSpeed * dt;
 
@@ -681,11 +689,12 @@ export class OceanTrainApp {
     const railClackImpulse = this.audioEngine.update(
       this.camera, elapsed, dt, this.currentSpeed, speedNorm, prev.windowProximity, prev.deckFactor, this._landmarkAudioPos
     );
-    const state = this.fpsController.update(elapsed, dt, railClackImpulse, speedNorm);
+    const state = this.fpsController.update(elapsed, dt, railClackImpulse, speedNorm, this._longitudinalAccel);
 
     this.carriage.update(
       elapsed, dt, this.distance, speedNorm, lighting.activeKeyColor, lighting.elev,
-      railClackImpulse, this.timeOfDay, this.fpsController.reducedMotion, this._cabinDimLerp
+      railClackImpulse, this.timeOfDay, this.fpsController.reducedMotion, this._cabinDimLerp,
+      this._horizonCol, lighting.nightMask, this._longitudinalAccel
     );
     this.pipeline.setFocusByGaze(state.isWindowGaze, state.pitch, this.camera.position.y);
     this.skyMesh.position.copy(this.camera.position);

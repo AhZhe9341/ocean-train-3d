@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
-import { LIGHTHOUSE_BEAM_FRAG, GULL_VERT, GULL_FRAG } from '../shaders/carriage.js';
+import { LIGHTHOUSE_BEAM_FRAG, GULL_VERT, GULL_FRAG, METEOR_VERT, METEOR_FRAG } from '../shaders/carriage.js';
 import {
   pushGeo,
   pushBox,
   pushCyl,
   createMergedMesh,
+  createCraggyRockGeo,
+  createBoatHullGeo,
   disposeObject3D,
 } from './materials.js';
 
@@ -60,8 +62,8 @@ export class SeaLandmarks {
         // Double crossarms & diagonal braces
         pushBox(pWood, 1.85, 0.12, 0.12, sideX, 6.75, z);
         pushBox(pWood, 1.35, 0.10, 0.10, sideX, 6.05, z);
-        pushBox(pIron, 0.04, 0.72, 0.04, sideX - 0.36, 6.45, z, 0, 0, -0.58);
-        pushBox(pIron, 0.04, 0.72, 0.04, sideX + 0.36, 6.45, z, 0, 0,  0.58);
+        pushBox(pIron, 0.04, 0.72, 0.04, sideX - 0.36, 6.45, z, 0, 0,  0.58);
+        pushBox(pIron, 0.04, 0.72, 0.04, sideX + 0.36, 6.45, z, 0, 0, -0.58);
         // White porcelain insulators
         for (const ox of [-0.76, -0.34, 0.34, 0.76]) {
           pushCyl(pPorcelain, 0.055, 0.065, 0.14, 6, sideX + ox, 6.88, z);
@@ -114,34 +116,81 @@ export class SeaLandmarks {
     this.lighthouseGroup.position.set(74.0, 0.0, -140.0);
     const lhRock = [], lhWhite = [], lhRed = [], lhIron = [], lhGlow = [];
 
-    // Stepped jagged sea reef & breakwater stones
-    pushCyl(lhRock, 10.5, 14.5, 2.2, 9, 0, 0.4, 0);
-    pushCyl(lhRock, 6.8, 9.2, 2.0, 8, -0.8, 1.6, 0.6);
-    pushCyl(lhRock, 3.8, 5.2, 1.4, 7, 5.6, 0.5, -2.8);
-    pushCyl(lhRock, 3.2, 4.6, 1.2, 7, -6.2, 0.4, 2.4);
+    // Organic craggy basalt sea reef & breakwater boulders (matches ocean.js waterline foam footprint)
+    pushGeo(lhRock, createCraggyRockGeo(9.4, 13.8, 3.0, 14, 4, 1.3), 0, 0.35, 0);
+    pushGeo(lhRock, createCraggyRockGeo(5.8, 8.8, 2.4, 12, 3, 2.7), -1.0, 1.75, 0.5);
+    pushGeo(lhRock, createCraggyRockGeo(3.2, 5.1, 2.0, 10, 3, 4.1), 5.6, 0.35, -2.8);
+    pushGeo(lhRock, createCraggyRockGeo(2.8, 4.5, 1.8, 10, 3, 5.5), -6.2, 0.30, 2.4);
+    pushGeo(lhRock, createCraggyRockGeo(2.2, 3.6, 1.5, 9, 2, 6.9), 3.4, 0.25, 4.8);
+    pushGeo(lhRock, createCraggyRockGeo(1.9, 3.2, 1.4, 9, 2, 8.2), -4.2, 0.20, -4.6);
 
-    // Red-and-white striped tapered maritime stone tower
-    pushCyl(lhWhite, 2.65, 3.30, 5.0, 16, 0, 4.8, 0);
-    pushCyl(lhRed,   2.25, 2.65, 4.6, 16, 0, 9.6, 0);
-    pushCyl(lhWhite, 1.92, 2.25, 4.6, 16, 0, 14.2, 0);
-    pushCyl(lhRed,   1.65, 1.92, 3.8, 16, 0, 18.4, 0);
-    // Arched entrance & small keeper's cottage beside base
-    pushBox(lhWhite, 4.6, 2.8, 3.4, -4.4, 3.4, 1.2);
-    pushBox(lhRed,   5.1, 0.45, 3.9, -4.4, 5.0, 1.2);
-    pushBox(lhGlow,  0.9, 0.9, 0.15, -4.4, 3.5, 2.95);
-    pushBox(lhGlow,  0.9, 0.9, 0.15, -4.4, 3.5, -0.55);
+    // Stone masonry plinth & red-and-white striped tapered maritime tower
+    pushCyl(lhRock,  3.45, 3.85, 1.6, 16, 0, 2.3, 0);
+    pushCyl(lhWhite, 2.68, 3.32, 4.8, 18, 0, 5.0, 0);
+    pushCyl(lhRed,   2.26, 2.68, 4.5, 18, 0, 9.65, 0);
+    pushCyl(lhWhite, 1.92, 2.26, 4.5, 18, 0, 14.15, 0);
+    pushCyl(lhRed,   1.66, 1.92, 3.8, 18, 0, 18.3, 0);
+    // Recessed tower porthole windows climbing the stone shaft (facing train -X & front +Z)
+    for (const [wy, wr, wang] of [[6.8, 2.98, Math.PI], [11.6, 2.46, Math.PI * 0.72], [16.2, 2.08, Math.PI * 1.18]]) {
+      const wx = Math.cos(wang) * wr;
+      const wz = Math.sin(wang) * wr;
+      pushBox(lhIron, 0.42, 0.68, 0.42, wx, wy, wz, 0, -wang, 0);
+      pushBox(lhGlow, 0.48, 0.50, 0.26, wx, wy, wz, 0, -wang, 0);
+    }
 
-    // Cast-iron gallery deck, railing & lantern room cupola
-    pushCyl(lhIron, 2.55, 2.25, 0.42, 16, 0, 20.4, 0);
-    pushCyl(lhIron, 2.52, 2.52, 0.08, 16, 0, 21.35, 0);
+    // Keeper's cottage beside tower with real pitched gable roof, stone chimney & mullioned glowing windows
+    pushBox(lhWhite, 4.8, 2.8, 3.5, -4.5, 3.5, 1.2);
+    pushBox(lhRed,   3.0, 0.22, 4.0, -5.65, 5.38, 1.2, 0, 0,  0.48);
+    pushBox(lhRed,   3.0, 0.22, 4.0, -3.35, 5.38, 1.2, 0, 0, -0.48);
+    pushBox(lhRed,   0.26, 0.24, 4.06, -4.5, 6.02, 1.2);
+    // Cottage gable triangle fill & stone chimney
+    pushBox(lhWhite, 3.2, 0.68, 3.44, -4.5, 5.12, 1.2);
+    pushBox(lhWhite, 1.6, 0.52, 3.44, -4.5, 5.56, 1.2);
+    pushBox(lhRock,  0.64, 1.75, 0.64, -5.6, 5.85, 0.25);
+    pushBox(lhRed,   0.76, 0.14, 0.76, -5.6, 6.74, 0.25);
+    // Framed & mullioned warm cottage windows (front +Z, back -Z, and sea-facing -X)
+    for (const wz of [2.98, -0.58]) {
+      pushBox(lhIron, 1.12, 1.12, 0.14, -4.5, 3.65, wz);
+      pushBox(lhGlow, 0.94, 0.94, 0.18, -4.5, 3.65, wz);
+      pushBox(lhIron, 0.08, 0.96, 0.22, -4.5, 3.65, wz);
+      pushBox(lhIron, 0.96, 0.08, 0.22, -4.5, 3.65, wz);
+    }
+    pushBox(lhIron, 0.14, 1.12, 1.12, -6.92, 3.65, 1.2);
+    pushBox(lhGlow, 0.18, 0.94, 0.94, -6.92, 3.65, 1.2);
+    pushBox(lhIron, 0.22, 0.96, 0.08, -6.92, 3.65, 1.2);
+    pushBox(lhIron, 0.22, 0.08, 0.96, -6.92, 3.65, 1.2);
+
+    // Corbelled cast-iron gallery deck, double-rail balustrade & caged Fresnel lantern room
+    pushCyl(lhIron, 2.62, 2.24, 0.44, 18, 0, 20.38, 0);
+    pushCyl(lhIron, 2.58, 2.58, 0.08, 18, 0, 21.42, 0);
+    pushCyl(lhIron, 2.58, 2.58, 0.06, 18, 0, 20.96, 0);
     for (let a = 0; a < 12; a++) {
       const ang = (a / 12) * Math.PI * 2;
-      pushCyl(lhIron, 0.05, 0.05, 0.95, 6, Math.cos(ang) * 2.45, 20.9, Math.sin(ang) * 2.45);
+      pushCyl(lhIron, 0.048, 0.048, 1.02, 6, Math.cos(ang) * 2.50, 20.92, Math.sin(ang) * 2.50);
+      // Decorative corbel bracket beneath gallery overhang
+      pushBox(lhIron, 0.12, 0.72, 0.56, Math.cos(ang) * 2.02, 19.92, Math.sin(ang) * 2.02, 0, -ang + Math.PI * 0.5, 0);
     }
-    // Glowing Fresnel lens core + domed iron roof + lightning spire
-    pushCyl(lhGlow, 1.22, 1.22, 2.0, 14, 0, 21.6, 0);
-    pushGeo(lhRed, new THREE.ConeGeometry(1.75, 1.85, 14), 0, 23.45, 0);
-    pushCyl(lhIron, 0.06, 0.10, 1.6, 6, 0, 24.8, 0);
+    // Lantern room iron base wall, glowing Fresnel core & vertical glazing cage bars
+    pushCyl(lhIron, 1.48, 1.52, 0.65, 16, 0, 20.92, 0);
+    pushCyl(lhGlow, 1.24, 1.24, 1.92, 16, 0, 21.92, 0);
+    pushCyl(lhIron, 1.48, 1.48, 0.14, 16, 0, 22.88, 0);
+    for (let a = 0; a < 8; a++) {
+      const ang = (a / 8) * Math.PI * 2;
+      pushCyl(lhIron, 0.042, 0.042, 1.96, 6, Math.cos(ang) * 1.42, 21.92, Math.sin(ang) * 1.42);
+    }
+    // Curved cupola dome (LatheGeometry), brass vent sphere & lightning finial
+    const cupolaPts = [
+      new THREE.Vector2(1.74, 0.00),
+      new THREE.Vector2(1.62, 0.34),
+      new THREE.Vector2(1.30, 0.82),
+      new THREE.Vector2(0.84, 1.26),
+      new THREE.Vector2(0.36, 1.58),
+      new THREE.Vector2(0.14, 1.72),
+      new THREE.Vector2(0.01, 1.78),
+    ];
+    pushGeo(lhRed, new THREE.LatheGeometry(cupolaPts, 16), 0, 22.90, 0);
+    pushGeo(lhIron, new THREE.SphereGeometry(0.24, 10, 8), 0, 24.78, 0);
+    pushCyl(lhIron, 0.035, 0.08, 1.45, 6, 0, 25.55, 0);
 
     for (const [b, m] of [
       [lhRock, rockMat],
@@ -184,7 +233,7 @@ export class SeaLandmarks {
     });
 
     this.lighthouseBeacon = new THREE.Group();
-    this.lighthouseBeacon.position.set(0, 21.65, 0);
+    this.lighthouseBeacon.position.set(0, 21.92, 0);
     for (const dirSign of [1, -1]) {
       // radiusBottom=0.52 (uv.y=0 emerging cleanly from Fresnel lens) -> radiusTop=5.6 (uv.y=1 flaring softly outward)
       const beamGeo = new THREE.CylinderGeometry(5.6, 0.52, 76.0, 28, 1, true);
@@ -317,10 +366,18 @@ export class SeaLandmarks {
     pushBox(stIron, 0.08, 0.16, 0.10, 1.66, 4.46, 0.0);
     pushCyl(stIron, 0.31, 0.31, 0.13, 18, 1.66, 4.12, 0.0, 0, 0, Math.PI / 2);
     pushCyl(stGlow, 0.25, 0.25, 0.145, 18, 1.665, 4.12, 0.0, 0, 0, Math.PI / 2);
-    // Clock hands anchored squarely at center pin (4.12, 0.0) on +X dial face
-    pushBox(stIron, 0.02, 0.21, 0.026, 1.745, 4.180, -0.086, -0.96, 0, 0);
-    pushBox(stIron, 0.02, 0.15, 0.030, 1.745, 4.059,  0.043,  2.53, 0, 0);
+    // Center pin & live real-time clock hands on +X dial face (synchronized to local clock)
     pushCyl(stIron, 0.028, 0.028, 0.03, 8, 1.745, 4.12, 0.0, 0, 0, Math.PI / 2);
+    const stMinGeo = new THREE.BoxGeometry(0.018, 0.20, 0.024);
+    stMinGeo.translate(0, 0.088, 0);
+    this.stationMinuteHand = new THREE.Mesh(stMinGeo, ironMat);
+    this.stationMinuteHand.position.set(1.748, 4.12, 0.0);
+    const stHrGeo = new THREE.BoxGeometry(0.018, 0.145, 0.028);
+    stHrGeo.translate(0, 0.062, 0);
+    this.stationHourHand = new THREE.Mesh(stHrGeo, ironMat);
+    this.stationHourHand.position.set(1.744, 4.12, 0.0);
+    this.stationGroup.add(this.stationHourHand, this.stationMinuteHand);
+    this._lastStationClockSec = -1;
 
     // Warm shaded lanterns in left & right front bays + interior center bay
     for (const [lx, ly, lz] of [
@@ -386,6 +443,103 @@ export class SeaLandmarks {
       { anchor: 'horizon', cx: 28.0, cz:  10.0, radiusX:  9.5, radiusZ: 19.0, baseY:  8.8, bobAmp: 1.1, speed: 0.26, phase: 4.9, scale: 0.84 },
     ];
     this.buildSeagulls();
+
+    // 5. Asynchronous Bobbing Maritime Navigation Buoy (right sea, 520m cycle)
+    this.buoyGroup = new THREE.Group();
+    this.buoyGroup.position.set(CONFIG.landmarks.buoyX, 0.0, -180.0);
+    const bRed = [], bIron = [];
+    pushCyl(bRed, 1.05, 0.82, 0.72, 12, 0, 0.14, 0);
+    pushCyl(bRed, 0.65, 1.02, 0.42, 12, 0, 0.68, 0);
+    for (let a = 0; a < 4; a++) {
+      const ang = (a / 4) * Math.PI * 2 + Math.PI * 0.25;
+      pushCyl(bIron, 0.032, 0.042, 2.25, 6, Math.cos(ang) * 0.38, 1.85, Math.sin(ang) * 0.38, -Math.sin(ang) * 0.16, 0, Math.cos(ang) * 0.16);
+    }
+    pushCyl(bIron, 0.34, 0.34, 0.08, 10, 0, 2.86, 0);
+    pushCyl(bIron, 0.24, 0.24, 0.12, 10, 0, 3.04, 0);
+    for (const [b, m] of [[bRed, redStripeMat], [bIron, ironMat]]) {
+      const mesh = createMergedMesh(b, m);
+      if (mesh) this.buoyGroup.add(mesh);
+    }
+    this.buoyBeaconMat = new THREE.MeshStandardMaterial({
+      color: '#a8ffcf',
+      emissive: new THREE.Color('#34d399'),
+      emissiveIntensity: 3.2,
+      roughness: 0.2,
+    });
+    const buoyLantern = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), this.buoyBeaconMat);
+    buoyLantern.position.set(0, 3.22, 0);
+    this.buoyGroup.add(buoyLantern);
+    this.group.add(this.buoyGroup);
+
+    // 6. Asynchronous Distant Coastal Fishing Boat Silhouette (curved hull, slanted wheelhouse & rigging)
+    this.boatGroup = new THREE.Group();
+    this.boatGroup.position.set(CONFIG.landmarks.boatX, 0.0, -340.0);
+    const btHull = [], btCab = [], btGlow = [];
+    // Sculpted curved-bow wooden hull + raised bulwark rail & bow bollard
+    pushGeo(btHull, createBoatHullGeo(8.8, 2.7, 1.18), 0, 0.0, 0);
+    pushBox(btCab,  2.15, 0.14, 4.6, 0, 0.68, 0.6);
+    pushCyl(btHull, 0.09, 0.10, 0.42, 8, 0, 1.15, -4.1);
+    // Wheelhouse cabin with slanted nautical windshield, roof visor & exhaust stack
+    pushBox(btCab,  1.68, 1.42, 2.10, 0, 1.40, 0.65);
+    pushBox(btCab,  1.64, 1.28, 0.52, 0, 1.34, -0.52, 0.22, 0, 0);
+    pushBox(btHull, 1.94, 0.14, 2.75, 0, 2.16, 0.48);
+    pushCyl(btHull, 0.08, 0.09, 1.15, 8, 0.52, 2.68, 1.32);
+    // Framed glowing cabin windows (side + windshield) & stern work deck rail
+    pushBox(btGlow, 1.74, 0.46, 0.92, 0, 1.62, 0.35);
+    pushBox(btHull, 1.78, 0.48, 0.06, 0, 1.62, 0.35);
+    pushBox(btGlow, 1.24, 0.44, 0.18, 0, 1.62, -0.68, 0.22, 0, 0);
+    // Wooden mast, cross-spreader, derrick boom, rigging stays & glowing masthead + fishing lamps
+    pushCyl(btHull, 0.055, 0.095, 4.9, 8, 0, 3.20, -1.45);
+    pushBox(btHull, 1.55, 0.06, 0.06, 0, 4.62, -1.45);
+    pushCyl(btHull, 0.04, 0.055, 3.3, 6, 0, 3.72, 0.05, 1.28, 0, 0);
+    pushBox(btHull, 0.024, 5.05, 0.024, 0, 3.30, -2.775, 0.5523, 0, 0);
+    pushGeo(btGlow, new THREE.SphereGeometry(0.14, 8, 6), 0, 5.68, -1.45);
+    pushCyl(btHull, 0.015, 0.015, 0.22, 6, 0, 4.08, 1.56);
+    pushGeo(btGlow, new THREE.SphereGeometry(0.11, 8, 6), 0, 3.94, 1.56);
+    for (const [b, m] of [[btHull, darkWoodMat], [btCab, weatheredWoodMat], [btGlow, warmGlowMat]]) {
+      const mesh = createMergedMesh(b, m);
+      if (mesh) this.boatGroup.add(mesh);
+    }
+    this.group.add(this.boatGroup);
+
+    // 7. Occasional Night Sky Shooting Star Streak (0 Draw Calls 93% of the time, 1 tiny quad during 0.92s streak)
+    this.meteorMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uProgress: { value: 0.0 },
+        uNightMask: { value: 0.0 },
+      },
+      vertexShader: METEOR_VERT,
+      fragmentShader: METEOR_FRAG,
+    });
+    this.meteorMesh = new THREE.Mesh(new THREE.PlaneGeometry(34.0, 1.05), this.meteorMat);
+    this.meteorMesh.visible = false;
+    this.meteorMesh.frustumCulled = false;
+    this._meteorStart = new THREE.Vector3();
+    this._meteorDir = new THREE.Vector3();
+    this._meteorFwd = new THREE.Vector3();
+    this._meteorRight = new THREE.Vector3();
+    this._meteorUp = new THREE.Vector3();
+    this._meteorMat4 = new THREE.Matrix4();
+    this._lastMeteorSlot = -1;
+    this.group.add(this.meteorMesh);
+
+    this.syncStationClockToRealTime();
+  }
+
+  syncStationClockToRealTime() {
+    const now = new Date();
+    const sec = now.getSeconds();
+    if (sec === this._lastStationClockSec) return;
+    this._lastStationClockSec = sec;
+    const mins = now.getMinutes() + sec / 60.0;
+    const hrs = (now.getHours() % 12) + mins / 60.0;
+    // Station clock faces +X (viewer looks toward -X -> 3 o'clock is -Z -> clockwise around +X is negative)
+    this.stationMinuteHand.rotation.x = -(mins / 60.0) * Math.PI * 2.0;
+    this.stationHourHand.rotation.x = -(hrs / 12.0) * Math.PI * 2.0;
   }
 
   buildSeagulls() {
@@ -480,6 +634,66 @@ export class SeaLandmarks {
 
     const stSpan = CONFIG.landmarks.stationSpan;
     this.stationGroup.position.z = ((distance + 440.0) % stSpan) + CONFIG.landmarks.stationMinZ;
+    this.syncStationClockToRealTime();
+
+    // Bobbing maritime navigation buoy (520m cycle, blinking emerald beacon)
+    const buoySpan = CONFIG.landmarks.buoySpan;
+    this.buoyGroup.position.z = ((distance + 95.0) % buoySpan) + CONFIG.landmarks.buoyMinZ;
+    this.buoyGroup.position.y = Math.sin(elapsed * 1.45 + 0.7) * 0.14;
+    this.buoyGroup.rotation.z = Math.sin(elapsed * 1.15) * 0.13;
+    this.buoyGroup.rotation.x = Math.cos(elapsed * 0.92) * 0.09;
+    const flashCycle = (elapsed * 0.34) % 1.0;
+    const beaconFlash = flashCycle < 0.16 ? Math.sin((flashCycle / 0.16) * Math.PI) : 0.0;
+    this.buoyBeaconMat.emissiveIntensity = THREE.MathUtils.lerp(0.35, 4.6, beaconFlash) * THREE.MathUtils.lerp(0.45, 1.0, beamNightVis);
+
+    // Distant coastal fishing boat silhouette (930m cycle + gentle slow drift & wave roll)
+    const boatSpan = CONFIG.landmarks.boatSpan;
+    this.boatGroup.position.z = ((distance * 0.88 + 610.0) % boatSpan) + CONFIG.landmarks.boatMinZ;
+    this.boatGroup.position.y = Math.sin(elapsed * 0.85 + 2.1) * 0.18;
+    this.boatGroup.rotation.z = Math.sin(elapsed * 0.72 + 1.1) * 0.055;
+    this.boatGroup.rotation.x = Math.cos(elapsed * 0.62) * 0.032;
+
+    // Occasional night shooting star (every 13.5s, visible for 0.92s when nightVis > 0.12)
+    const nightVis = THREE.MathUtils.smoothstep(timeOfDay, 0.56, 0.88);
+    const meteorPeriod = 13.5;
+    const meteorDur = 0.92;
+    const meteorSlot = Math.floor(elapsed / meteorPeriod);
+    const meteorAge = elapsed - meteorSlot * meteorPeriod;
+    const meteorActive = nightVis > 0.12 && meteorAge < meteorDur;
+    this.meteorMesh.visible = meteorActive;
+    if (meteorActive) {
+      if (meteorSlot !== this._lastMeteorSlot) {
+        this._lastMeteorSlot = meteorSlot;
+        const h1 = Math.abs(Math.sin(meteorSlot * 12.9898) * 43758.5453) % 1.0;
+        const h2 = Math.abs(Math.sin(meteorSlot * 78.233 + 1.7) * 24634.6345) % 1.0;
+        const h3 = Math.abs(Math.sin(meteorSlot * 37.719 + 4.3) * 19283.1234) % 1.0;
+        // Favor panoramic right & rear-right night sky hemisphere so passengers catch it naturally
+        const azim = THREE.MathUtils.lerp(-0.95, 1.35, h1);
+        const elev = THREE.MathUtils.lerp(0.24, 0.56, h2);
+        const rad = 410.0;
+        this._meteorStart.set(
+          Math.cos(elev) * Math.cos(azim) * rad,
+          Math.sin(elev) * rad,
+          Math.cos(elev) * Math.sin(azim) * rad
+        );
+        const dirSign = h3 > 0.5 ? 1.0 : -1.0;
+        this._meteorDir.set(
+          -Math.sin(azim) * dirSign * 0.78,
+          -0.46 - 0.22 * h3,
+          Math.cos(azim) * dirSign * 0.78
+        ).normalize();
+      }
+      const prog = meteorAge / meteorDur;
+      this.meteorMesh.position.copy(this._meteorStart).addScaledVector(this._meteorDir, prog * 115.0);
+      // Exact right-handed billboard basis: local +X leads along flight direction, +Z faces carriage
+      this._meteorFwd.set(0, 2.0, 0).sub(this.meteorMesh.position).normalize();
+      this._meteorRight.copy(this._meteorDir).addScaledVector(this._meteorFwd, -this._meteorDir.dot(this._meteorFwd)).normalize();
+      this._meteorUp.crossVectors(this._meteorFwd, this._meteorRight).normalize();
+      this._meteorMat4.makeBasis(this._meteorRight, this._meteorUp, this._meteorFwd);
+      this.meteorMesh.quaternion.setFromRotationMatrix(this._meteorMat4);
+      this.meteorMat.uniforms.uProgress.value = prog;
+      this.meteorMat.uniforms.uNightMask.value = nightVis;
+    }
 
     // Floating sea station eaves lanterns glow warmer on docking and answer train whistles with a gentle double-pulse
     const baseEmissive = THREE.MathUtils.lerp(2.1, 3.0, THREE.MathUtils.smoothstep(timeOfDay, 0.20, 0.80));
