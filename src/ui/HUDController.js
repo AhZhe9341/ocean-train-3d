@@ -64,6 +64,7 @@ export class HUDController {
     this._lastReticleLabel = null;
     this._idleTimer = 0;
     this._onboardTimer = 0;
+    this._revealTimer = 0;
 
     // 120-frame ring buffer for p95 / Max frame time observability
     this.fpsFrames = 0;
@@ -139,10 +140,16 @@ export class HUDController {
     const enterCarriage = async () => {
       if (!this.elOverlay || this.elOverlay.dataset.entered === '1') return;
       this.elOverlay.dataset.entered = '1';
-      this.elOverlay.style.opacity = '0';
-      setTimeout(() => this.elOverlay.remove(), 850);
-      this.showBriefOnboarding();
-      this.bumpCornerActivity();
+      this.elOverlay.classList.add('leaving');
+      setTimeout(() => {
+        if (this.elOverlay && this.elOverlay.isConnected) this.elOverlay.remove();
+      }, 920);
+      if (this._revealTimer) clearTimeout(this._revealTimer);
+      this._revealTimer = setTimeout(() => {
+        if (this.elCornerActions) this.elCornerActions.classList.remove('cover-hidden');
+        this.showBriefOnboarding();
+        this.bumpCornerActivity();
+      }, 800);
       await actions.onEnter();
     };
 
@@ -151,13 +158,18 @@ export class HUDController {
 
     if (this.elOverlay) this.elOverlay.addEventListener('click', enterCarriage, sig);
     if (this.elEntryBtn) {
-      this.elEntryBtn.addEventListener('keydown', (e) => {
-        if (e.code === 'Enter' || e.code === 'Space') {
-          e.preventDefault();
-          enterCarriage();
-        }
+      this.elEntryBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        enterCarriage();
       }, sig);
     }
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat || !this.isOverlayActive()) return;
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        enterCarriage();
+      }
+    }, sig);
 
     window.addEventListener('pointermove', () => this.bumpCornerActivity(), passiveSig);
     window.addEventListener('pointerdown', () => this.bumpCornerActivity(), passiveSig);
@@ -235,6 +247,7 @@ export class HUDController {
   dispose() {
     if (this._idleTimer) clearTimeout(this._idleTimer);
     if (this._onboardTimer) clearTimeout(this._onboardTimer);
+    if (this._revealTimer) clearTimeout(this._revealTimer);
     this._abort.abort();
   }
 

@@ -15,13 +15,23 @@
 <body>
   <div id="canvas-container" role="img" aria-label="海上列车 3D 实时互动场景"></div>
 
-  <!-- Accessible Entry Overlay -->
-  <div id="entry-overlay" role="dialog" aria-modal="true" aria-label="进入海上列车">
-    <div class="font-serif-sc entry-title">海上列车</div>
-    <button id="entry-btn" type="button">ENTER CARRIAGE</button>
-    <div class="entry-tips">
-      WASD 漫步车厢与车尾观景台 · 鼠标环顾 · 轻点茶杯、旧书与门把互动<br />
-      按 [Tab] 打开旅程菜单 · [E] 倚窗 · [C] 落座 · [K] 保存明信片
+  <!-- Cinematic Title Screen Overlay (Asymmetric Bottom-Left) -->
+  <div id="entry-overlay" role="dialog" aria-modal="true" aria-labelledby="entry-heading">
+    <div class="entry-content">
+      <div class="entry-eyebrow">
+        <span class="entry-rule" aria-hidden="true"></span>
+        <span>OCEAN LINE · NO. 6</span>
+      </div>
+      <h1 id="entry-heading" class="font-serif-sc entry-title">海上列车</h1>
+      <p class="entry-tagline">驶过落日与星海的复古车厢</p>
+      <button id="entry-btn" type="button">
+        <span>登车启程</span>
+        <svg class="entry-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </button>
+    </div>
+    <div class="entry-audio-note">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+      <span>建议佩戴耳机以体验空间声场</span>
     </div>
   </div>
 
@@ -32,7 +42,7 @@
   </div>
 
   <!-- Top-Right Minimal Corner Icons (Auto-fade on idle) -->
-  <div id="corner-actions" role="toolbar" aria-label="快捷入口">
+  <div id="corner-actions" class="cover-hidden" role="toolbar" aria-label="快捷入口">
     <button id="btn-postcard-top" class="corner-btn" type="button" title="保存胶片明信片 [K]" aria-label="保存胶片明信片">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
       <span class="corner-label">明信片</span>

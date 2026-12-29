@@ -294,7 +294,7 @@ export class OceanTrainApp {
     });
     this.fpsController.onFootstep = (onDeck) => this.audioEngine.playFootstep(onDeck);
     this.fpsController.onStateChange = () => this.syncHUD();
-    this.fpsController.isInputBlocked = () => this.hud.isOverlayActive() || this.hud.isMenuOpen();
+    this.fpsController.isInputBlocked = () => this.hud.isOverlayActive() || this.hud.isMenuOpen() || this.fpsController.isIntroTransitioning();
 
     this.syncTimeOfDayLighting(0);
     this.updateEnvironmentReflection();
@@ -657,6 +657,7 @@ export class OceanTrainApp {
   bindUIAndSystemEvents() {
     this.hud.bindActions({
       onEnter: async () => {
+        this.fpsController.startJourney();
         this.fpsController.requestLock();
         try {
           await this.audioEngine.initAndStart();
@@ -899,7 +900,8 @@ export class OceanTrainApp {
 
     const nowPerf = performance.now();
     const isLocked = document.pointerLockElement === this.renderer.domElement;
-    const menuClosed = !this.hud.isOverlayActive() && !this.hud.isMenuOpen() && !this.hud.photoMode;
+    const inIntro = this.hud.isOverlayActive() || this.fpsController.isIntroTransitioning();
+    const menuClosed = !inIntro && !this.hud.isMenuOpen() && !this.hud.photoMode;
 
     // Live zero-allocation gaze/hover check on carriage interactive props
     let aimedPropId = null;
@@ -924,7 +926,7 @@ export class OceanTrainApp {
     const subtitleText = (this._toastUntil > nowPerf && this._toastText) ? this._toastText : '';
 
     let promptText = '';
-    if (!subtitleText && !this.hud.isMenuOpen()) {
+    if (!subtitleText && !inIntro && !this.hud.isMenuOpen()) {
       if (!isLocked && aimedPropId) {
         promptText = this._propPrompts[aimedPropId];
       } else if (state.isWindowGaze) {

@@ -5,10 +5,27 @@ export class FirstPersonController {
     this.camera = camera;
     this.domElement = domElement;
 
-    this.playerPos = new THREE.Vector3(-0.18, 1.94, 1.8);
+    // Standing first-person arrival pose (clean panoramic view out the open bay with tea table on right)
+    this.playerPos = new THREE.Vector3(-0.18, 1.94, 0.95);
     this.velocity = new THREE.Vector3();
-    this.yaw = -Math.PI * 0.42;
-    this.pitch = -0.05;
+    this.yaw = -1.32;
+    this.pitch = -0.04;
+
+    // Cinematic cover hero camera pose (unobstructed sunset sea right-of-center, warm pillar/curtain framing bottom-left)
+    this.isIntroActive = true;
+    this._introTransitioning = false;
+    this._introProgress = 0;
+    this._introDuration = 1.35;
+    this._coverBasePos = new THREE.Vector3(0.12, 1.84, 0.88);
+    this._coverBaseYaw = -0.98;
+    this._coverBasePitch = -0.015;
+    this._introStartPos = this._coverBasePos.clone();
+    this._introStartYaw = this._coverBaseYaw;
+    this._introStartPitch = this._coverBasePitch;
+    this._introMouseX = 0;
+    this._introMouseY = 0;
+    this._introParallaxX = 0;
+    this._introParallaxY = 0;
 
     this.isWindowGaze = false;
     this.isSitting = false;
@@ -53,10 +70,30 @@ export class FirstPersonController {
     };
 
     this.camera.rotation.order = 'YXZ';
-    this.camera.position.copy(this.playerPos);
-    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    this.camera.position.copy(this._coverBasePos);
+    this.camera.rotation.set(this._coverBasePitch, this._coverBaseYaw, 0);
 
     this.bindEvents();
+  }
+
+  isIntroTransitioning() {
+    return this._introTransitioning;
+  }
+
+  startJourney() {
+    if (!this.isIntroActive && !this._introTransitioning) return;
+    this.isIntroActive = false;
+    if (this.reducedMotion) {
+      this._introTransitioning = false;
+      this.camera.position.copy(this.playerPos);
+      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      return;
+    }
+    this._introStartPos.copy(this.camera.position);
+    this._introStartYaw = this.camera.rotation.y;
+    this._introStartPitch = this.camera.rotation.x;
+    this._introProgress = 0;
+    this._introTransitioning = true;
   }
 
   requestLock() {
@@ -151,6 +188,69 @@ export class FirstPersonController {
   update(elapsed, dt, railClackImpulse, speedNorm, longitudinalAccel = 0.0) {
     const smooth = 1.0 - Math.exp(-dt * 4.5);
     const motionScale = this.reducedMotion ? 0.0 : 1.0;
+
+    // 1. Live cinematic cover camera (gentle breathing drift + subtle pointer parallax)
+    if (this.isIntroActive) {
+      const pSmooth = 1.0 - Math.exp(-dt * 3.2);
+      this._introParallaxX = THREE.MathUtils.lerp(this._introParallaxX, this._introMouseX, pSmooth);
+      this._introParallaxY = THREE.MathUtils.lerp(this._introParallaxY, this._introMouseY, pSmooth);
+
+      const driftX = Math.sin(elapsed * 0.24) * 0.014 * motionScale;
+      const driftY = (Math.sin(elapsed * 0.38) * 0.014 + Math.sin(elapsed * 2.1) * 0.0025 * speedNorm - railClackImpulse * 0.004) * motionScale;
+      const driftZ = Math.cos(elapsed * 0.20) * 0.036 * motionScale;
+
+      this._targetPos.set(
+        this._coverBasePos.x + driftX,
+        this._coverBasePos.y + driftY,
+        this._coverBasePos.z + driftZ
+      );
+      this.camera.position.lerp(this._targetPos, 1.0 - Math.exp(-dt * 5.0));
+
+      const targetYaw = this._coverBaseYaw + (Math.sin(elapsed * 0.18) * 0.018 - this._introParallaxX * 0.026) * motionScale;
+      const targetPitch = this._coverBasePitch + (Math.cos(elapsed * 0.26) * 0.008 - this._introParallaxY * 0.012) * motionScale;
+      this.camera.rotation.x = THREE.MathUtils.lerp(this.camera.rotation.x, targetPitch, 1.0 - Math.exp(-dt * 6.0));
+      this.camera.rotation.y = this.lerpAngle(this.camera.rotation.y, targetYaw, 1.0 - Math.exp(-dt * 6.0));
+      this.camera.rotation.z = THREE.MathUtils.lerp(
+        this.camera.rotation.z,
+        Math.sin(elapsed * 1.25) * 0.0032 * speedNorm * motionScale,
+        0.1
+      );
+
+      this._state.isWindowGaze = false;
+      this._state.isSitting = false;
+      this._state.isOnDeck = false;
+      this._state.deckFactor = 0;
+      this._state.windowProximity = 0.2;
+      this._state.pitch = this.camera.rotation.x;
+      return this._state;
+    }
+
+    // 2. Seamless one-take 1.35s cubic glide from hero cover shot into standing corridor pose
+    if (this._introTransitioning) {
+      this._introProgress = Math.min(1.0, this._introProgress + dt / this._introDuration);
+      const t = this._introProgress;
+      const ease = t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.pow(-2.0 * t + 2.0, 3) * 0.5;
+      const trainSwayY = (Math.sin(elapsed * 2.4) * 0.004 * speedNorm - railClackImpulse * 0.006) * motionScale;
+
+      this._targetPos.set(this.playerPos.x, 1.94 + trainSwayY, this.playerPos.z);
+      this.camera.position.lerpVectors(this._introStartPos, this._targetPos, ease);
+      this.camera.rotation.x = THREE.MathUtils.lerp(this._introStartPitch, this.pitch, ease);
+      this.camera.rotation.y = this.lerpAngle(this._introStartYaw, this.yaw, ease);
+      this.camera.rotation.z = THREE.MathUtils.lerp(
+        this.camera.rotation.z,
+        Math.sin(elapsed * 1.35) * 0.0042 * speedNorm * motionScale,
+        0.1
+      );
+      if (this._introProgress >= 1.0) this._introTransitioning = false;
+
+      this._state.isWindowGaze = false;
+      this._state.isSitting = false;
+      this._state.isOnDeck = false;
+      this._state.deckFactor = 0;
+      this._state.windowProximity = THREE.MathUtils.clamp(Math.abs(this.camera.position.x) / 0.66, 0, 1);
+      this._state.pitch = this.camera.rotation.x;
+      return this._state;
+    }
 
     // Moving with WASD while seated automatically stands up
     if (this.isSitting && (
@@ -304,6 +404,7 @@ export class FirstPersonController {
     }, sig);
 
     this.domElement.addEventListener('mousedown', (e) => {
+      if (this.isInputBlocked && this.isInputBlocked()) return;
       this.isDragging = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
@@ -311,6 +412,12 @@ export class FirstPersonController {
     window.addEventListener('mouseup', () => (this.isDragging = false), sig);
 
     window.addEventListener('mousemove', (e) => {
+      if (this.isIntroActive) {
+        this._introMouseX = (e.clientX / Math.max(window.innerWidth, 1)) * 2.0 - 1.0;
+        this._introMouseY = (e.clientY / Math.max(window.innerHeight, 1)) * 2.0 - 1.0;
+        return;
+      }
+      if (this._introTransitioning || (this.isInputBlocked && this.isInputBlocked())) return;
       if (this.isPointerLocked) {
         this.applyLookDelta(e.movementX, e.movementY);
       } else if (this.isDragging) {
@@ -333,6 +440,7 @@ export class FirstPersonController {
 
     const lookTouch = (list) => Array.from(list).find((t) => t.identifier === this.touchId);
     this.domElement.addEventListener('touchstart', (e) => {
+      if (this.isInputBlocked && this.isInputBlocked()) return;
       if (!this.isDragging) {
         const t = e.changedTouches[0];
         this.touchId = t.identifier;
