@@ -20,13 +20,32 @@
     <div class="font-serif-sc entry-title">海上列车</div>
     <button id="entry-btn" type="button">ENTER CARRIAGE</button>
     <div class="entry-tips">
-      WASD 漫步主厢与车尾露天观景台 · 鼠标/触屏环顾 · 轻点茶杯/旧书/门把互动 · [E] 倚窗 · [C] 落座<br />
-      [1/2/3] 天时 · [T] 晴雨 · [Q/R] 调速 · [L] 暖灯 · [F] 汽笛 · [N] 钢琴 · [K] 明信片 · [G] 画质 · [H] 纯净
+      WASD 漫步车厢与车尾观景台 · 鼠标环顾 · 轻点茶杯、旧书与门把互动<br />
+      按 [Tab] 打开旅程菜单 · [E] 倚窗 · [C] 落座 · [K] 保存明信片
     </div>
   </div>
 
-  <!-- [P] Telemetry Panel -->
-  <div id="telemetry-panel" class="glass-pill hidden" aria-live="polite">
+  <!-- Subtle Center Reticle & Aim Prompt (Game-style First-Person Focus) -->
+  <div id="reticle-wrap" aria-hidden="true">
+    <div id="reticle-dot"></div>
+    <div id="reticle-label"></div>
+  </div>
+
+  <!-- Top-Right Minimal Corner Icons (Auto-fade on idle) -->
+  <div id="corner-actions" role="toolbar" aria-label="快捷入口">
+    <button id="btn-postcard-top" class="corner-btn" type="button" title="保存胶片明信片 [K]" aria-label="保存胶片明信片">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span class="corner-label">明信片</span>
+    </button>
+    <button id="btn-menu" class="corner-btn" type="button" aria-expanded="false" aria-controls="game-menu" title="打开旅程菜单 [Tab]" aria-label="打开旅程菜单">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      <span class="corner-label">菜单</span>
+      <kbd>Tab</kbd>
+    </button>
+  </div>
+
+  <!-- [P] Telemetry Panel (Top-Left, clear of right menu & corner icons) -->
+  <div id="telemetry-panel" class="glass-panel hidden" aria-live="polite">
     <div class="tel-header">
       <span class="tel-title">TELEMETRY [P]</span>
       <span id="tel-health" class="tel-ok">OK</span>
@@ -57,41 +76,86 @@
     </div>
   </div>
 
-  <!-- Contextual Gaze Hint -->
-  <div id="gaze-hint">
-    <div id="gaze-hint-pill" class="glass-pill">按 [E] 倚窗看海</div>
+  <!-- Brief Auto-Fading Onboarding Hint (Bottom-Left, disappears after 6.5s) -->
+  <div id="onboard-tip" aria-hidden="true">
+    <span><kbd>WASD</kbd> 漫步</span>
+    <span><kbd>E</kbd> 倚窗</span>
+    <span><kbd>C</kbd> 落座</span>
+    <span><kbd>Tab</kbd> 菜单</span>
   </div>
 
-  <!-- Bottom HUD Bar -->
-  <div id="hud-bar">
-    <div id="hud-controls" class="hud-controls" role="toolbar" aria-label="海上列车控制栏">
-      <button id="btn-sunset" class="glass-pill hud-btn active" type="button" aria-pressed="true">[1] 粉金日落</button>
-      <button id="btn-twilight" class="glass-pill hud-btn" type="button" aria-pressed="false">[2] 紫罗兰暮光</button>
-      <button id="btn-moonlit" class="glass-pill hud-btn" type="button" aria-pressed="false">[3] 月光星海</button>
-      <button id="btn-gaze" class="glass-pill hud-btn" type="button" aria-pressed="false">[E] 倚窗/凭栏</button>
-      <button id="btn-speed" class="glass-pill hud-btn active" type="button" aria-pressed="true">[Q/R] 60 km/h</button>
-      <button id="btn-mute" class="glass-pill hud-btn active" type="button" aria-pressed="true">[M] 空间声场</button>
-      <button id="btn-more" class="glass-pill hud-btn hud-more-btn" type="button" aria-expanded="false">[+] 更多</button>
-      <button id="btn-sit" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[C] 落座</button>
-      <button id="btn-weather" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[T] 晴朗</button>
-      <button id="btn-flow" class="glass-pill hud-btn hud-secondary active" type="button" aria-pressed="true">[Space] 天时流动</button>
-      <button id="btn-lamp" class="glass-pill hud-btn hud-secondary active" type="button" aria-pressed="true">[L] 暖灯</button>
-      <button id="btn-whistle" class="glass-pill hud-btn hud-secondary" type="button">[F] 汽笛</button>
-      <button id="btn-piano" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[N] 钢琴</button>
-      <button id="btn-postcard" class="glass-pill hud-btn hud-secondary" type="button">[K] 明信片</button>
-      <button id="btn-quality" class="glass-pill hud-btn hud-secondary active" type="button" aria-pressed="true">[G] 极致</button>
-      <button id="btn-photo" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[H] 纯净</button>
-      <button id="btn-perf" class="glass-pill hud-btn hud-secondary" type="button" aria-pressed="false">[P] 诊断</button>
-    </div>
-    <div id="hud-status" class="glass-pill">粉金日落 · 60 km/h · 复古主厢 · 空间声场</div>
+  <!-- Movie-Style Large Centered Subtitle & Contextual Action Prompt -->
+  <div id="subtitle-stage" aria-live="polite">
+    <div id="subtitle-text" class="font-serif-sc"></div>
+    <div id="action-prompt"></div>
   </div>
+
+  <!-- Right Slide-In Game Menu Drawer -->
+  <div id="menu-backdrop" class="hidden" aria-hidden="true"></div>
+  <aside id="game-menu" class="glass-panel hidden" role="dialog" aria-modal="false" aria-label="旅程菜单">
+    <div class="menu-header">
+      <div>
+        <div class="font-serif-sc menu-title">海上列车</div>
+        <div id="menu-status" class="menu-status">粉金日落 · 晴朗 · 60 km/h · 复古主厢</div>
+      </div>
+      <button id="btn-menu-close" class="menu-close-btn" type="button" aria-label="关闭菜单">✕</button>
+    </div>
+
+    <div class="menu-body">
+      <section class="menu-section">
+        <div class="menu-heading">天时与海况</div>
+        <div class="menu-segment" role="group" aria-label="天时预设">
+          <button id="btn-sunset" class="menu-chip active" type="button" aria-pressed="true"><span class="btn-label">粉金日落</span><kbd>1</kbd></button>
+          <button id="btn-twilight" class="menu-chip" type="button" aria-pressed="false"><span class="btn-label">紫罗兰暮光</span><kbd>2</kbd></button>
+          <button id="btn-moonlit" class="menu-chip" type="button" aria-pressed="false"><span class="btn-label">月光星海</span><kbd>3</kbd></button>
+        </div>
+        <div class="menu-grid">
+          <button id="btn-weather" class="menu-btn" type="button" aria-pressed="false"><span class="btn-label">天气 · 晴朗</span><kbd>T</kbd></button>
+          <button id="btn-flow" class="menu-btn active" type="button" aria-pressed="true"><span class="btn-label">天时流动</span><kbd>Space</kbd></button>
+          <button id="btn-lamp" class="menu-btn active" type="button" aria-pressed="true"><span class="btn-label">车厢暖灯</span><kbd>L</kbd></button>
+        </div>
+      </section>
+
+      <section class="menu-section">
+        <div class="menu-heading">列车与视角</div>
+        <div class="menu-grid">
+          <button id="btn-speed" class="menu-btn active" type="button" aria-pressed="true"><span class="btn-label">车速 · 60 km/h</span><kbd>Q/R</kbd></button>
+          <button id="btn-gaze" class="menu-btn" type="button" aria-pressed="false"><span class="btn-label">倚窗 / 凭栏</span><kbd>E</kbd></button>
+          <button id="btn-sit" class="menu-btn" type="button" aria-pressed="false"><span class="btn-label">丝绒落座</span><kbd>C</kbd></button>
+          <button id="btn-whistle" class="menu-btn" type="button"><span class="btn-label">鸣响汽笛</span><kbd>F</kbd></button>
+        </div>
+      </section>
+
+      <section class="menu-section">
+        <div class="menu-heading">声场与音乐</div>
+        <div class="menu-grid">
+          <button id="btn-mute" class="menu-btn active" type="button" aria-pressed="true"><span class="btn-label">空间声场</span><kbd>M</kbd></button>
+          <button id="btn-piano" class="menu-btn" type="button" aria-pressed="false"><span class="btn-label">氛围钢琴</span><kbd>N</kbd></button>
+        </div>
+      </section>
+
+      <section class="menu-section">
+        <div class="menu-heading">画面与工具</div>
+        <div class="menu-grid">
+          <button id="btn-postcard" class="menu-btn" type="button"><span class="btn-label">保存明信片</span><kbd>K</kbd></button>
+          <button id="btn-quality" class="menu-btn active" type="button" aria-pressed="true"><span class="btn-label">画质 · 极致</span><kbd>G</kbd></button>
+          <button id="btn-photo" class="menu-btn" type="button" aria-pressed="false"><span class="btn-label">纯净模式</span><kbd>H</kbd></button>
+          <button id="btn-perf" class="menu-btn" type="button" aria-pressed="false"><span class="btn-label">性能诊断</span><kbd>P</kbd></button>
+        </div>
+      </section>
+    </div>
+
+    <div class="menu-footer">
+      轻点车厢内的红茶杯、旧书或前门拉手可触发互动
+    </div>
+  </aside>
 
   <!-- Mobile Touch D-Pad -->
   <div id="touch-pad" aria-label="移动方向键">
-    <span></span><button class="glass-pill" type="button" data-key="KeyW" aria-label="前进">▲</button><span></span>
-    <button class="glass-pill" type="button" data-key="KeyA" aria-label="左移">◀</button>
-    <button class="glass-pill" type="button" data-key="KeyS" aria-label="后退">▼</button>
-    <button class="glass-pill" type="button" data-key="KeyD" aria-label="右移">▶</button>
+    <span></span><button class="corner-btn" type="button" data-key="KeyW" aria-label="前进">▲</button><span></span>
+    <button class="corner-btn" type="button" data-key="KeyA" aria-label="左移">◀</button>
+    <button class="corner-btn" type="button" data-key="KeyS" aria-label="后退">▼</button>
+    <button class="corner-btn" type="button" data-key="KeyD" aria-label="右移">▶</button>
   </div>
 
   <div id="error-box" class="hidden" role="alert"></div>

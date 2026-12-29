@@ -76,6 +76,14 @@ export class OceanTrainApp {
     this._hitPoint = new THREE.Vector3();
     this._downX = 0;
     this._downY = 0;
+    this._hoverNdc = new THREE.Vector2(9, 9);
+    this._hasHover = false;
+    this._lastHoverCursor = '';
+    this._propPrompts = {
+      tea: '轻点 · 轻触温茶',
+      book: '轻点 · 翻看旧书',
+      door: '轻点 · 轻扣前门',
+    };
     this._toastText = '';
     this._toastUntil = 0;
 
@@ -286,7 +294,7 @@ export class OceanTrainApp {
     });
     this.fpsController.onFootstep = (onDeck) => this.audioEngine.playFootstep(onDeck);
     this.fpsController.onStateChange = () => this.syncHUD();
-    this.fpsController.isInputBlocked = () => this.hud.isOverlayActive();
+    this.fpsController.isInputBlocked = () => this.hud.isOverlayActive() || this.hud.isMenuOpen();
 
     this.syncTimeOfDayLighting(0);
     this.updateEnvironmentReflection();
@@ -457,19 +465,8 @@ export class OceanTrainApp {
     this.showToast('已保存胶片明信片', 2600);
   }
 
-  handleCanvasInteract(clientX, clientY) {
-    if (this.hud.isOverlayActive()) return;
-    if (document.pointerLockElement === this.renderer.domElement) {
-      this._pointerNdc.set(0, 0);
-    } else {
-      const rect = this.renderer.domElement.getBoundingClientRect();
-      this._pointerNdc.set(
-        ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
-        -((clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
-      );
-    }
-    this._raycaster.setFromCamera(this._pointerNdc, this.camera);
-
+  pickInteractiveProp(ndc) {
+    this._raycaster.setFromCamera(ndc, this.camera);
     let closestId = null;
     let closestDistSq = 3.6 * 3.6;
     for (const item of this.carriage.interactiveBoxes) {
@@ -481,6 +478,21 @@ export class OceanTrainApp {
         }
       }
     }
+    return closestId;
+  }
+
+  handleCanvasInteract(clientX, clientY) {
+    if (this.hud.isOverlayActive() || this.hud.isMenuOpen()) return;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this._pointerNdc.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this._pointerNdc.set(
+        ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
+        -((clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
+      );
+    }
+    const closestId = this.pickInteractiveProp(this._pointerNdc);
     if (!closestId) return;
 
     if (closestId === 'tea') {
@@ -713,6 +725,17 @@ export class OceanTrainApp {
       this.updateEnvironmentReflection();
       this.renderer.shadowMap.needsUpdate = true;
     }, sig);
+    this.renderer.domElement.addEventListener('pointermove', (e) => {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this._hoverNdc.set(
+        ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
+        -((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
+      );
+      this._hasHover = true;
+    }, { passive: true, signal: this._abort.signal });
+    this.renderer.domElement.addEventListener('pointerleave', () => {
+      this._hasHover = false;
+    }, sig);
     this.renderer.domElement.addEventListener('pointerdown', (e) => {
       this._downX = e.clientX;
       this._downY = e.clientY;
@@ -874,26 +897,53 @@ export class OceanTrainApp {
     this.pipeline.setFocusByGaze(state.isWindowGaze, state.pitch, this.camera.position.y);
     this.skyMesh.position.copy(this.camera.position);
 
-    let hintText = '';
     const nowPerf = performance.now();
-    if (this._toastUntil > nowPerf && this._toastText) {
-      hintText = this._toastText;
-    } else if (state.isWindowGaze) {
-      hintText = state.isOnDeck
-        ? '按 [E] 离开护栏 · 俯视可观车尾破水白沫与铁轨'
-        : '按 [E] 返回走廊 · 向下俯视观察水下铁轨焦散';
-    } else if (state.isSitting) {
-      hintText = '已落座墨绿丝绒椅 · 按 [C] 或 WASD 起身';
-    } else if (atStation) {
-      hintText = '已停靠海上小站 · 静听潮声与风铃，按 [Q/R] 启程';
-    } else if (state.isOnDeck && state.windowProximity > 0.45) {
-      hintText = '按 [E] 倚靠露天观景护栏';
-    } else if (!state.isOnDeck && state.windowProximity > 0.42) {
-      hintText = '按 [E] 倚窗看海 · 按 [C] 落座';
-    } else if (nearStation && this.targetSpeed > 0) {
-      hintText = '左侧驶过海上小站 · 可按 [Q/R] 减速停靠';
-    } else if (this._lockHintUntil > nowPerf) {
-      hintText = '视角已锁定 · 按 [ESC] 释放鼠标操作底部控制栏';
+    const isLocked = document.pointerLockElement === this.renderer.domElement;
+    const menuClosed = !this.hud.isOverlayActive() && !this.hud.isMenuOpen() && !this.hud.photoMode;
+
+    // Live zero-allocation gaze/hover check on carriage interactive props
+    let aimedPropId = null;
+    if (menuClosed && !state.isOnDeck) {
+      if (isLocked) {
+        this._pointerNdc.set(0, 0);
+        aimedPropId = this.pickInteractiveProp(this._pointerNdc);
+      } else if (this._hasHover && !this.fpsController.isDragging) {
+        aimedPropId = this.pickInteractiveProp(this._hoverNdc);
+      }
+    }
+    const nextCursor = (!isLocked && aimedPropId) ? 'pointer' : '';
+    if (nextCursor !== this._lastHoverCursor) {
+      this._lastHoverCursor = nextCursor;
+      this.renderer.domElement.style.cursor = nextCursor;
+    }
+
+    const reticleLabel = isLocked && aimedPropId ? this._propPrompts[aimedPropId] : '';
+    this.hud.updateReticle(menuClosed && isLocked, reticleLabel);
+
+    // Separate movie-style narrative subtitle from clean contextual key prompt
+    const subtitleText = (this._toastUntil > nowPerf && this._toastText) ? this._toastText : '';
+
+    let promptText = '';
+    if (!subtitleText && !this.hud.isMenuOpen()) {
+      if (!isLocked && aimedPropId) {
+        promptText = this._propPrompts[aimedPropId];
+      } else if (state.isWindowGaze) {
+        promptText = state.isOnDeck
+          ? '[E] 离开护栏'
+          : '[E] 返回走廊';
+      } else if (state.isSitting) {
+        promptText = '[C] 或 [WASD] 起身';
+      } else if (atStation) {
+        promptText = '已停靠海上小站 · [Q/R] 启程';
+      } else if (state.isOnDeck && state.windowProximity > 0.45) {
+        promptText = '[E] 倚靠观景护栏';
+      } else if (!state.isOnDeck && state.windowProximity > 0.42) {
+        promptText = '[E] 倚窗看海 · [C] 落座';
+      } else if (nearStation && this.targetSpeed > 0) {
+        promptText = '前方海上小站 · [Q/R] 减速停靠';
+      } else if (this._lockHintUntil > nowPerf) {
+        promptText = '[Tab] 打开旅程菜单 · [ESC] 释放视角';
+      }
     }
 
     const phaseIndex = this.timeOfDay < 0.35 ? 0 : this.timeOfDay < 0.72 ? 1 : 2;
@@ -901,8 +951,8 @@ export class OceanTrainApp {
     const zoneLabel = atStation ? '海上小站停靠' : (state.isOnDeck ? '车尾露天观景台' : (state.isSitting ? '丝绒座椅' : '复古主厢'));
     const speedKmh = Math.round(this.currentSpeed * 3.6);
     const weatherLabel = this.isRaining ? '海雨' : '晴朗';
-    const statusText = `${phaseLabel} · ${weatherLabel} · ${speedKmh} km/h · ${zoneLabel} · ${this.isMuted ? '已静音' : '空间声场'}`;
-    this.hud.updateFrameUI(hintText, statusText);
+    const statusText = `${phaseLabel} · ${weatherLabel} · ${speedKmh} km/h · ${zoneLabel}`;
+    this.hud.updateFrameUI(subtitleText, promptText, statusText);
     if (phaseIndex !== this.lastPhaseIndex) {
       this.lastPhaseIndex = phaseIndex;
       this.syncHUD();
